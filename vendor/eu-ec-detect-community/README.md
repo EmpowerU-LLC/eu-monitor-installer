@@ -42,7 +42,7 @@ That single command runs preflight, a full access-evidence collection, and a sho
 
 Preflight checks, with CIDR math (IPv4 and IPv6), that at least one address on the host is inside `EU_SCOPE_CIDR` (comma-separated ranges are allowed). A mismatch is a warning by default; set `EU_FAIL_CLOSED=1` (in `.env` or the environment) to make a mismatch, an unset scope, or a host without the Linux `ip` command stop preflight and `easy-run.sh` with exit 4.
 
-Set `Status: AUTHORIZED` in `scope/roe.md` only after every `(fill)` field is completed and you have written authorization to operate on those systems. The apply script (`scripts/20_apply.sh`) refuses to mutate otherwise, even if `CONFIRM=yes` is set.
+Set `Status: AUTHORIZED` in `scope/roe.md` only after every `(fill)` field is completed and you have written authorization to operate on those systems. The apply script (`scripts/20_apply.sh`) refuses to mutate otherwise, even if `CONFIRM=yes` is set. Apply always parses `.env` as data (`eu_load_env`) and never sources it. With `CONFIRM=yes`, it also requires an exact, case-sensitive hostname match against `EU_OPS_HOST` or `EU_OPS_HOSTS` (exit 4 if unset, invalid, or mismatched) and runs `eu_check_routes` fail-closed (exit 4 on a route collision or unverified isolation). Opt out with `EU_ALLOW_UNISOLATED=1`, which is logged to `reports/isolation-override.log`, or set `EU_ENV=prod` on an owned production host (also logged). `EU_FAIL_CLOSED` is a legacy no-op on the apply route path (preflight's scope check still uses it as an opt-in). Dry-run does not enforce the hostname or route gates. Host-gate results are appended to `reports/eu-audit.jsonl` (mode 600, symlink-refusing) with a `host_sha256` field, and to syslog via `logger` when available. Call order on mutate: `eu_load_env`, `eu_require_ops_host`, `eu_check_routes`, `eu_require_confirm`, `eu_require_roe`.
 
 ## What each script does
 
@@ -53,7 +53,7 @@ Set `Status: AUTHORIZED` in `scope/roe.md` only after every `(fill)` field is co
 | `scripts/10_collect.sh` | Read-only evidence collection (users, listeners, logins, SSH/sudo excerpts) |
 | `scripts/anomaly-checks.sh` | Compares current listeners to a per-host baseline with a checksum sidecar |
 | `scripts/hardening-audit.sh` | Read-only CIS-style hardening audit (SSH, sudoers, firewall, permissions, updates, auditd, password aging) with PASS / WARN / FAIL output |
-| `scripts/20_apply.sh` | Dry-run scaffolding for a Wazuh agent; mutates only with `CONFIRM=yes` and a valid ROE |
+| `scripts/20_apply.sh` | Dry-run scaffolding for a Wazuh agent; mutates only with `CONFIRM=yes`, a valid ROE, and a matching `EU_OPS_HOST` |
 | `scripts/lib.sh` | Shared helpers: env parsing, redaction, ROE gate, path guards, JSON escaping |
 
 ## Hardening audit

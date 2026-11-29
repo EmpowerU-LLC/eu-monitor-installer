@@ -340,16 +340,25 @@ eu_host_addrs() {
   ip -o addr show 2>/dev/null | awk '$3 == "inet" || $3 == "inet6" {sub(/@.*/, "", $2); print $2, $4}'
 }
 
-# eu_routes: "DEST VIA DEV" per route (VIA "-" when directly connected); blackhole,
-# unreachable, prohibit and throw routes are dropped because they cannot carry traffic.
+# eu_routes: "DEST VIA DEV TABLE" per route (VIA "-" when directly connected).
+# Reads `ip -4/-6 route show table all` so policy-routing tables are visible.
+# table local (kernel local/broadcast) is skipped. blackhole, unreachable,
+# prohibit and throw routes are dropped because they cannot carry traffic.
+# 0.0.0.0/0 and ::/0 are normalized to "default".
 eu_routes() {
   command -v ip >/dev/null 2>&1 || return 1
-  { ip -4 route show 2>/dev/null; ip -6 route show 2>/dev/null; } | awk '
-    function emit(d, line,   i, n, f, via, dev) {
-      n = split(line, f, /[ \t]+/); via = "-"; dev = "-"
-      for (i = 1; i < n; i++) { if (f[i] == "via") via = f[i + 1]; if (f[i] == "dev") dev = f[i + 1] }
+  { ip -4 route show table all 2>/dev/null; ip -6 route show table all 2>/dev/null; } | awk '
+    function emit(d, line,   i, n, f, via, dev, tbl) {
+      n = split(line, f, /[ \t]+/); via = "-"; dev = "-"; tbl = "main"
+      for (i = 1; i < n; i++) {
+        if (f[i] == "via") via = f[i + 1]
+        if (f[i] == "dev") dev = f[i + 1]
+        if (f[i] == "table") tbl = f[i + 1]
+      }
       if (via == "inet6" || via == "inet") { for (i = 1; i < n; i++) if (f[i] == "via") via = f[i + 2] }
-      print d, via, dev
+      if (tbl == "local") return
+      if (d == "0.0.0.0/0" || d == "::/0") d = "default"
+      print d, via, dev, tbl
     }
     /^[ \t]+nexthop/ { if (dest != "") emit(dest, $0); next }
     {
@@ -361,17 +370,42 @@ eu_routes() {
     }'
 }
 
+# eu_rules: "FROM TO LOOKUP" per `ip -4/-6 rule show` entry. FROM/TO are "all"
+# when unrestricted. Returns non-zero if `ip` is missing.
+eu_rules() {
+  command -v ip >/dev/null 2>&1 || return 1
+  { ip -4 rule show 2>/dev/null; ip -6 rule show 2>/dev/null; } | awk '
+    NF == 0 { next }
+    / not / { print "UNPARSEABLE", "-", "-"; next }
+    {
+      from = "all"; to = "all"; lookup = "-"
+      for (i = 1; i <= NF; i++) {
+        if ($i == "from") from = $(i + 1)
+        if ($i == "to") to = $(i + 1)
+        if ($i == "lookup" || $i == "table") lookup = $(i + 1)
+      }
+      print from, to, lookup
+    }'
+}
+
+# _eu_is_default_dest DEST: 0 if DEST is a default route (including 0.0.0.0/0, ::/0).
+_eu_is_default_dest() {
+  [[ "$1" == default || "$1" == 0.0.0.0/0 || "$1" == ::/0 ]]
+}
+
 # eu_isolation_check LAB_CIDRS [PROTECTED_CIDRS]: fail-closed lab isolation test.
 # Prints one "[isolation] FAIL: ..." line per problem (interface names only; no
 # addresses, since stdout often ends up in cron mail or CI logs) and returns 1 if any.
+# Lab-owned prefixes (dest fully inside LAB_CIDRS) are not flagged as protected collisions.
 eu_isolation_check() {
-  local lab=$1 prot=${2:-} fails=0 in_lab=0 dev cidr dest via net addrs routes
+  local lab=$1 prot=${2:-} fails=0 in_lab=0 dev cidr dest via net addrs routes rules tbl from to lookup
   for net in ${lab//,/ } ${prot//,/ }; do
     cidr_valid "$net" || { echo "[isolation] FAIL: invalid CIDR in EU_LAB_CIDRS/EU_PROTECTED_CIDRS"; return 1; }
   done
   [[ -n "${lab//[, ]/}" ]] || { echo "[isolation] FAIL: no lab CIDRs configured (EU_LAB_CIDRS)"; return 1; }
   addrs=$(eu_host_addrs) || { echo "[isolation] FAIL: cannot list addresses (Linux 'ip' not found); isolation unverified"; return 1; }
   routes=$(eu_routes) || { echo "[isolation] FAIL: cannot list routes (Linux 'ip' not found); isolation unverified"; return 1; }
+  rules=$(eu_rules) || { echo "[isolation] FAIL: cannot list policy rules (Linux 'ip' not found); isolation unverified"; return 1; }
   while read -r dev cidr; do
     [[ -n "$cidr" ]] || continue
     cidr_valid "$cidr" || { echo "[isolation] FAIL: unparseable address on $dev"; fails=$((fails + 1)); continue; }
@@ -385,28 +419,47 @@ eu_isolation_check() {
     fi
   done <<< "$addrs"
   (( in_lab )) || { echo "[isolation] FAIL: no interface address inside the lab CIDRs"; fails=$((fails + 1)); }
-  while read -r dest via dev; do
+  while read -r dest via dev tbl; do
     [[ -n "$dest" ]] || continue
     if [[ "$dev" =~ $EU_VPN_IF_RE ]]; then
       echo "[isolation] FAIL: route via VPN/overlay interface $dev"; fails=$((fails + 1)); continue
     fi
-    if [[ "$dest" == default ]]; then
+    if _eu_is_default_dest "$dest"; then
       if [[ "$via" == - ]] || ! cidr_list_contains "$lab" "$via"; then
-        echo "[isolation] FAIL: default route on $dev does not use a lab gateway"; fails=$((fails + 1))
+        echo "[isolation] FAIL: default route on $dev (table ${tbl:-main}) does not use a lab gateway"; fails=$((fails + 1))
       fi
       continue
     fi
-    cidr_valid "$dest" || { echo "[isolation] FAIL: unparseable route on $dev"; fails=$((fails + 1)); continue; }
+    cidr_valid "$dest" || { echo "[isolation] FAIL: unparseable route on $dev (table ${tbl:-main})"; fails=$((fails + 1)); continue; }
     _eu_skip_addr "$dest" && continue
     if [[ -n "${prot//[, ]/}" ]] && cidr_list_overlaps "$prot" "$dest"; then
-      echo "[isolation] FAIL: route on $dev overlaps EU_PROTECTED_CIDRS"; fails=$((fails + 1)); continue
+      # The lab's own prefix is not a collision with EU_PROTECTED_CIDRS.
+      if ! cidr_list_contains "$lab" "$dest"; then
+        echo "[isolation] FAIL: route on $dev (table ${tbl:-main}) overlaps EU_PROTECTED_CIDRS"; fails=$((fails + 1)); continue
+      fi
     fi
     if [[ "$via" != - ]] && ! cidr_list_contains "$lab" "$via"; then
-      echo "[isolation] FAIL: route on $dev uses a gateway outside the lab CIDRs"; fails=$((fails + 1))
+      echo "[isolation] FAIL: route on $dev (table ${tbl:-main}) uses a gateway outside the lab CIDRs"; fails=$((fails + 1))
     elif [[ "$via" == - ]] && ! cidr_list_overlaps "$lab" "$dest"; then
-      echo "[isolation] FAIL: directly connected non-lab network on $dev"; fails=$((fails + 1))
+      echo "[isolation] FAIL: directly connected non-lab network on $dev (table ${tbl:-main})"; fails=$((fails + 1))
     fi
   done <<< "$routes"
+  [[ "$rules" =~ [^[:space:]] ]] || { echo "[isolation] FAIL: policy rule list empty or unreadable"; fails=$((fails + 1)); }
+  while read -r from to lookup; do
+    [[ -n "$from" ]] || continue
+    if [[ "$from" == UNPARSEABLE ]]; then
+      echo "[isolation] FAIL: unparseable policy rule"; fails=$((fails + 1)); continue
+    fi
+    for item in "$from" "$to"; do
+      [[ "$item" == all || "$item" == - ]] && continue
+      if ! cidr_valid "$item"; then
+        echo "[isolation] FAIL: unparseable policy-rule selector"; fails=$((fails + 1)); continue
+      fi
+      if [[ -n "${prot//[, ]/}" ]] && cidr_list_overlaps "$prot" "$item" && ! cidr_list_contains "$lab" "$item"; then
+        echo "[isolation] FAIL: policy rule selector overlaps EU_PROTECTED_CIDRS (lookup ${lookup:-unknown})"; fails=$((fails + 1))
+      fi
+    done
+  done <<< "$rules"
   (( fails == 0 ))
 }
 
@@ -494,4 +547,183 @@ eu_scope_check() {
     exit 4
   fi
   echo "[$who] WARN: $msg. Confirm this host is in authorized scope (set EU_FAIL_CLOSED=1 to enforce)."
+}
+
+# ---------- Standard preflight wrappers (stable names for a later shared lib) ----------
+# Night Agents Engineer will build on these names. Parsing .env as data only;
+# never `set -a; . .env` or otherwise source it.
+
+# eu_load_env [FILE]: load .env as data via load_env. Resolves FILE relative to
+# the repository root (ROOT if set, otherwise the parent of this library).
+# With no argument, loads $root/.env if present, otherwise $root/.env.example.
+eu_load_env() {
+  local file=${1:-} root
+  if [[ -n "${ROOT:-}" ]]; then
+    root=$ROOT
+  else
+    root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  fi
+  if [[ -z "$file" ]]; then
+    if [[ -e "$root/.env" || -L "$root/.env" ]]; then
+      file="$root/.env"
+    else
+      file="$root/.env.example"
+    fi
+  elif [[ "$file" != /* ]]; then
+    file="$root/$file"
+  fi
+  load_env "$file"
+}
+
+# eu_sha256_text TEXT: hex SHA-256 of TEXT, or "unavailable".
+eu_sha256_text() {
+  local actual
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual=$(printf '%s' "$1" | sha256sum) || return 1
+  elif command -v shasum >/dev/null 2>&1; then
+    actual=$(printf '%s' "$1" | shasum -a 256) || return 1
+  else
+    printf 'unavailable'
+    return 0
+  fi
+  printf '%s' "${actual%% *}"
+}
+
+# eu_audit_log EVENT [RC] [WHO]: append one JSON line to reports/eu-audit.jsonl.
+# Refuses to follow a symlink or write a non-regular file. Records host_sha256
+# (not a raw route or address). Also syslog via logger when available.
+eu_audit_log() {
+  local event=${1:-} rc=${2:-0} who=${3:-} log=reports/eu-audit.jsonl
+  local host hs user ts
+  [[ "$event" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || event=invalid_event
+  [[ "$rc" =~ ^[0-9]{1,3}$ ]] || rc=0
+  host=$(sanitize_host 2>/dev/null)
+  hs=$(eu_sha256_text "$host")
+  user=$(id -un)
+  ts=$(iso_date)
+  prepare_reports_dir reports 2>/dev/null || { echo "[audit] WARN: cannot prepare reports/; audit not written" >&2; return 0; }
+  if [[ -L "$log" || ( -e "$log" && ! -f "$log" ) ]]; then
+    echo "[audit] ERROR: $log is a symlink or not a regular file; refusing to write" >&2
+    return 1
+  fi
+  printf '{"ts":"%s","who":"%s","user":"%s","event":"%s","host_sha256":"%s","rc":%s}\n' \
+    "$(json_escape "$ts")" "$(json_escape "$who")" "$(json_escape "$user")" \
+    "$(json_escape "$event")" "$(json_escape "$hs")" "$rc" >> "$log" || return 1
+  chmod 600 "$log" 2>/dev/null || true
+  if command -v logger >/dev/null 2>&1; then
+    logger -t eu-detect -p authpriv.notice -- "event=${event} who=${who} host_sha256=${hs} rc=${rc}" || true
+  fi
+  return 0
+}
+
+_eu_valid_ops_host() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ && "$1" != *..* && "$1" != INVALID_HOST ]]
+}
+
+# Parse EU_OPS_HOSTS (comma-separated) plus EU_OPS_HOST into _EU_OPS_HOSTS.
+# Any unset or invalid entry fails closed.
+_eu_ops_hosts_parse() {
+  local raw item
+  _EU_OPS_HOSTS=()
+  raw="${EU_OPS_HOSTS:-}"
+  if [[ -n "${EU_OPS_HOST:-}" ]]; then
+    if [[ -n "$raw" ]]; then
+      raw="${raw},${EU_OPS_HOST}"
+    else
+      raw="${EU_OPS_HOST}"
+    fi
+  fi
+  if [[ -z "$raw" ]]; then
+    return 1
+  fi
+  raw="${raw//,/ }"
+  for item in $raw; do
+    if ! _eu_valid_ops_host "$item"; then
+      _EU_OPS_HOSTS=()
+      return 1
+    fi
+    _EU_OPS_HOSTS+=("$item")
+  done
+  (( ${#_EU_OPS_HOSTS[@]} > 0 ))
+}
+
+# eu_require_ops_host WHO: exact, case-sensitive hostname allowlist.
+# Unset or invalid EU_OPS_HOST/EU_OPS_HOSTS, or a mismatch, exits 4.
+# Required before every mutate, including when EU_ENV=prod.
+eu_require_ops_host() {
+  local who=${1:-apply} got item ok=0
+  got=$(sanitize_host)
+  if [[ "$got" == INVALID_HOST ]]; then
+    echo "[$who] ERROR: hostname is missing or invalid; refusing to continue (fail closed)." >&2
+    eu_audit_log host_invalid 4 "$who" || true
+    exit 4
+  fi
+  if ! _eu_ops_hosts_parse; then
+    echo "[$who] ERROR: EU_OPS_HOST/EU_OPS_HOSTS is unset or invalid; refusing to continue (fail closed)." >&2
+    eu_audit_log host_unconfigured 4 "$who" || true
+    exit 4
+  fi
+  for item in "${_EU_OPS_HOSTS[@]}"; do
+    if [[ "$got" == "$item" ]]; then
+      ok=1
+      break
+    fi
+  done
+  if (( ! ok )); then
+    echo "[$who] ERROR: host does not match EU_OPS_HOST/EU_OPS_HOSTS; refusing to continue (fail closed)." >&2
+    eu_audit_log host_mismatch 4 "$who" || true
+    exit 4
+  fi
+  echo "[$who] INFO: operator hostname gate passed."
+  eu_audit_log host_ok 0 "$who" || true
+}
+
+# eu_require_confirm: fail unless CONFIRM=yes.
+eu_require_confirm() {
+  if [[ "${CONFIRM:-}" == "yes" ]]; then
+    return 0
+  fi
+  echo "[apply] ERROR: mutation requires CONFIRM=yes." >&2
+  exit 1
+}
+
+# eu_require_roe [ROE_FILE]: fail unless scope/roe.md is strictly AUTHORIZED.
+eu_require_roe() {
+  local roe=${1:-scope/roe.md}
+  if roe_authorized "$roe"; then
+    echo "[apply] ROE Status: AUTHORIZED"
+    return 0
+  fi
+  echo "[apply] ERROR: CONFIRM=yes given but ROE is not AUTHORIZED. Refusing to mutate." >&2
+  echo "[apply] Edit ${roe}: fill every (fill) field, set Status: AUTHORIZED, then re-run." >&2
+  exit 1
+}
+
+# eu_check_routes WHO [policy]: route/isolation check (CIDR math, no Python).
+# Default (strict): same fail-closed gate as eu_isolation_gate (exit 4),
+# with EU_ENV=prod / EU_ALLOW_UNISOLATED=1 overrides logged to
+# reports/isolation-override.log. EU_FAIL_CLOSED is a legacy no-op here:
+# it does not relax a strict check, and an explicit "advisory" policy is
+# only for non-apply callers. Apply uses the default fail-closed path.
+# Route checks use bash CIDR math (cidr_overlap/cidr_contains): 0.0.0.0/0 and
+# ::/0 count as default, `ip route show table all` and `ip rule show` are
+# parsed, and a lab-owned prefix is not flagged as a protected collision.
+eu_check_routes() {
+  local who=${1:-routes} policy=${2:-strict} lab
+  lab=$(eu_lab_cidrs)
+  if [[ "$policy" == advisory && "${EU_FAIL_CLOSED:-}" != 1 ]]; then
+    if [[ -z "${lab//[, ]/}" ]]; then
+      echo "[$who] INFO: EU_LAB_CIDRS unset; skipping lab isolation. Set EU_FAIL_CLOSED=1 and EU_LAB_CIDRS or EU_PROTECTED_CIDRS to enforce route checks."
+      return 0
+    fi
+    local out
+    if out=$(eu_isolation_check "$lab" "${EU_PROTECTED_CIDRS:-}"); then
+      echo "[$who] INFO: route/isolation check passed."
+      return 0
+    fi
+    printf '%s\n' "$out"
+    echo "[$who] WARN: route/isolation check failed. Set EU_FAIL_CLOSED=1 to enforce."
+    return 0
+  fi
+  eu_isolation_gate "$who"
 }

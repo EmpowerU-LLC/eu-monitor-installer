@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Apply layer for eu-ec-detect-community.
-# Dry-run by default. Mutating steps require BOTH:
+# Dry-run by default. Mutating steps require:
 #   1. CONFIRM=yes
 #   2. scope/roe.md Status: AUTHORIZED
+#   3. hostname matches EU_OPS_HOST or EU_OPS_HOSTS (fail closed; apply only)
+#   4. route check (fail closed; opt out with EU_ALLOW_UNISOLATED=1, logged)
 # Safe scaffolding only: Wazuh agent install outline and local config stubs.
 # Does not push packages or change firewall/SSH/sudoers without further explicit flags.
 set -euo pipefail
@@ -11,6 +13,9 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 # shellcheck source=scripts/lib.sh
 source scripts/lib.sh
+# Always parse .env as data (never source).
+# shellcheck disable=SC2119  # optional FILE; repo .env is the default
+eu_load_env || exit 1
 
 DRY_RUN=1
 if [[ "${CONFIRM:-}" == "yes" ]]; then
@@ -20,19 +25,26 @@ fi
 echo "[apply] Mode: $( [[ $DRY_RUN -eq 1 ]] && echo DRY-RUN || echo APPLY )"
 echo "[apply] Host: $(hostname) | User: $(id -un) | Date: $(iso_date)"
 
-# ROE gate — hard fail closed for mutations
+# Community: the host gate and route check run only on apply (CONFIRM=yes).
+# Both are fail-closed. A route collision exits 4 unless the operator sets
+# EU_ALLOW_UNISOLATED=1 (logged to reports/isolation-override.log), matching
+# the lab. EU_ENV=prod also skips the lab isolation gate (logged). EU_FAIL_CLOSED
+# is a legacy no-op on this path: apply is already fail-closed.
 ROE_OK=0
-if roe_authorized scope/roe.md; then
+if [[ $DRY_RUN -eq 0 ]]; then
+  eu_require_ops_host apply
+  eu_check_routes apply
+  eu_require_confirm
+  eu_require_roe scope/roe.md
   ROE_OK=1
-  echo "[apply] ROE Status: AUTHORIZED"
+  eu_audit_log apply 0 apply || true
 else
-  echo "[apply] ROE Status: not AUTHORIZED (DRAFT, missing, or unfilled (fill) fields)"
-fi
-
-if [[ $DRY_RUN -eq 0 && $ROE_OK -eq 0 ]]; then
-  echo "[apply] ERROR: CONFIRM=yes given but ROE is not AUTHORIZED. Refusing to mutate."
-  echo "[apply] Edit scope/roe.md: fill every (fill) field, set Status: AUTHORIZED, then re-run."
-  exit 1
+  if roe_authorized scope/roe.md; then
+    ROE_OK=1
+    echo "[apply] ROE Status: AUTHORIZED"
+  else
+    echo "[apply] ROE Status: not AUTHORIZED (DRAFT, missing, or unfilled (fill) fields)"
+  fi
 fi
 
 if [[ -L policies || ( -e policies && ! ( -d policies && -O policies ) ) ]]; then

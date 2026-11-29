@@ -36,6 +36,7 @@ class Regressions(unittest.TestCase):
             if p.exists():
                 p.chmod(0o755)
         shutil.copyfile(ROOT / ".env.example", self.root / ".env.example")
+        self.write_env()
         (self.root / "policies").mkdir()
         self.bin = self.root / "bin"
         self.bin.mkdir()
@@ -50,6 +51,18 @@ class Regressions(unittest.TestCase):
         self.stub("hostname", "echo eu-test-host")
         self.env = dict(os.environ, PATH=str(self.bin), LC_ALL="C")
         self.env.pop("CONFIRM", None)
+
+    def write_env(self, extra="", ops_host="eu-test-host"):
+        text = (self.root / ".env.example").read_text()
+        text = re.sub(r"^EU_OPS_HOST=.*$", f"EU_OPS_HOST={ops_host}", text, flags=re.M)
+        if extra:
+            if not text.endswith("\n"):
+                text += "\n"
+            text += extra if extra.endswith("\n") else extra + "\n"
+        path = self.root / ".env"
+        path.write_text(text)
+        path.chmod(0o600)
+        return path
 
     def stub(self, name, body):
         p = self.bin / name
@@ -66,7 +79,7 @@ class Regressions(unittest.TestCase):
     def helper(self, command, data=""):
         return subprocess.run(["/bin/bash", "-c", 'source "$1"; ' + command,
                                "eu-test", str(self.root / "scripts/lib.sh")],
-                              input=data, env=self.env, text=True,
+                              cwd=self.root, input=data, env=self.env, text=True,
                               capture_output=True, timeout=15)
 
     def authorize(self):
@@ -119,28 +132,28 @@ class Regressions(unittest.TestCase):
         target.mkdir()
         shutil.rmtree(self.root / "policies")
         (self.root / "policies").symlink_to(target)
-        self.assertNotEqual(self.run_script("20_apply.sh", CONFIRM="yes").returncode, 0)
+        self.assertNotEqual(self.run_script("20_apply.sh", CONFIRM="yes", EU_ALLOW_UNISOLATED="1").returncode, 0)
         (self.root / "policies").unlink()
         (self.root / "policies").mkdir()
         sentinel = target / "sentinel"
         sentinel.write_text("sentinel")
         stub = self.root / "policies/wazuh-agent-local.conf.stub"
         stub.symlink_to(sentinel)
-        self.assertNotEqual(self.run_script("20_apply.sh", CONFIRM="yes").returncode, 0)
+        self.assertNotEqual(self.run_script("20_apply.sh", CONFIRM="yes", EU_ALLOW_UNISOLATED="1").returncode, 0)
         self.assertTrue(stub.is_symlink())
         self.assertEqual(sentinel.read_text(), "sentinel")
 
     def test_dry_run_and_roe(self):
         self.assertEqual(self.run_script("20_apply.sh").returncode, 0)
         self.assertEqual(list((self.root / "policies").iterdir()), [])
-        self.assertNotEqual(self.run_script("20_apply.sh", CONFIRM="yes").returncode, 0)
+        self.assertNotEqual(self.run_script("20_apply.sh", CONFIRM="yes", EU_ALLOW_UNISOLATED="1").returncode, 0)
         self.authorize()
-        self.assertEqual(self.run_script("20_apply.sh", CONFIRM="yes").returncode, 0)
+        self.assertEqual(self.run_script("20_apply.sh", CONFIRM="yes", EU_ALLOW_UNISOLATED="1").returncode, 0)
         self.assertTrue((self.root / "policies/wazuh-agent-local.conf.stub").is_file())
 
     def test_apply_cleanup_success_and_failure(self):
         self.authorize()
-        result = self.run_script("20_apply.sh", CONFIRM="yes")
+        result = self.run_script("20_apply.sh", CONFIRM="yes", EU_ALLOW_UNISOLATED="1")
         self.assertEqual(result.returncode, 0, result.stderr)
         reports = self.root / "reports"
         self.assertEqual(len(list(reports.glob("apply-*.log"))), 1)
@@ -149,7 +162,7 @@ class Regressions(unittest.TestCase):
         self.assertEqual(list(policies.glob("*.stub.*")), [])
         # Fail after creating the stub tempfile, without touching host paths.
         self.stub("mv", 'case "$1" in -f) case "$2" in policies/*) exit 42 ;; esac ;; esac\n/bin/mv "$@"')
-        result = self.run_script("20_apply.sh", CONFIRM="yes")
+        result = self.run_script("20_apply.sh", CONFIRM="yes", EU_ALLOW_UNISOLATED="1")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(list(reports.glob(".apply.*")), [])
         self.assertEqual(list(policies.glob("*.stub.??????")), [])
@@ -448,6 +461,102 @@ class Regressions(unittest.TestCase):
         for p in (self.root / "scripts").glob("*.sh"):
             code = "\n".join(l for l in p.read_text().splitlines() if not l.lstrip().startswith("#"))
             self.assertNotRegex(code, r"date -I|hostnamectl|\bss -[a-z]*p|tulpn", p.name)
+
+
+    def test_eu_load_env_parses_as_data(self):
+        env = self.root / ".env"
+        env.write_text("EU_OPS_HOST=eu-test-host\nEU_ORG=fromfile\n")
+        env.chmod(0o600)
+        result = self.helper('eu_load_env; printf %s "$EU_ORG"')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "fromfile")
+        env.write_text("EU_OPS_HOST=eu-test-host\nEU_ORG=$(echo pwned)\n")
+        env.chmod(0o600)
+        result = self.helper('eu_load_env; printf %s "${EU_ORG-unset}"')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "unset")
+        self.assertFalse((self.root / "pwned").exists())
+
+    def test_ops_host_gate_on_apply_only(self):
+        self.authorize()
+        host_sha = "9bb8c069d9c5f9fe7e454ccb9fb51a8f864a45ff751110bdb0230d31518c6924"
+        result = self.run_script("20_apply.sh", CONFIRM="yes", EU_ALLOW_UNISOLATED="1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("operator hostname gate passed", result.stdout)
+        log = self.root / "reports/eu-audit.jsonl"
+        self.assertTrue(log.is_file())
+        self.assertFalse(log.is_symlink())
+        self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+        body = log.read_text()
+        self.assertIn(host_sha, body)
+        self.assertIn('"event":"host_ok"', body)
+
+        stub = self.root / "policies/wazuh-agent-local.conf.stub"
+        before = stub.read_text()
+        self.write_env(ops_host="other-host")
+        # Dry-run does not enforce the host gate in the community edition.
+        result = self.run_script("20_apply.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_script("20_apply.sh", CONFIRM="yes")
+        self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+        self.assertEqual(stub.read_text(), before)
+
+        self.write_env(ops_host="Other-Host")
+        result = self.run_script("20_apply.sh", CONFIRM="yes")
+        self.assertEqual(result.returncode, 4)
+
+        env = self.root / ".env"
+        text = (self.root / ".env.example").read_text()
+        text = re.sub(r"^EU_OPS_HOST=.*\n", "", text, flags=re.M)
+        env.write_text(text)
+        env.chmod(0o600)
+        result = self.run_script("20_apply.sh", CONFIRM="yes")
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertIn("unset or invalid", result.stderr)
+
+        self.write_env(extra="EU_OPS_HOSTS=nope-host,eu-test-host\n")
+        result = self.run_script("20_apply.sh", CONFIRM="yes", EU_ALLOW_UNISOLATED="1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_community_route_check_fails_closed(self):
+        self.authorize()
+        # No lab CIDRs and no `ip` in the test PATH: fail closed (exit 4).
+        result = self.run_script("20_apply.sh", CONFIRM="yes")
+        self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+        self.assertFalse((self.root / "reports/isolation-override.log").exists())
+
+        # EU_FAIL_CLOSED is a legacy no-op on apply: it does not relax the gate.
+        self.write_env(extra="EU_FAIL_CLOSED=0\n")
+        result = self.run_script("20_apply.sh", CONFIRM="yes")
+        self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+        self.write_env(extra="EU_FAIL_CLOSED=1\n")
+        result = self.run_script("20_apply.sh", CONFIRM="yes")
+        self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+
+        # Explicit opt-out is logged the same way as the lab.
+        self.write_env()
+        result = self.run_script("20_apply.sh", CONFIRM="yes", EU_ALLOW_UNISOLATED="1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("EU_ALLOW_UNISOLATED=1", result.stdout)
+        log = self.root / "reports/isolation-override.log"
+        self.assertTrue(log.is_file())
+        self.assertFalse(log.is_symlink())
+        self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+        body = log.read_text()
+        self.assertIn("reason=EU_ALLOW_UNISOLATED=1", body)
+        self.assertIn("apply user=", body)
+        self.assertNotIn("192.168", body)
+
+    def test_audit_log_refuses_symlink(self):
+        reports = self.root / "reports"
+        reports.mkdir(mode=0o700)
+        target = self.root / "outside-audit"
+        target.write_text("sentinel\n")
+        (reports / "eu-audit.jsonl").symlink_to(target)
+        result = self.helper('prepare_reports_dir reports; eu_audit_log host_ok 0 apply')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(target.read_text(), "sentinel\n")
+        self.assertTrue((reports / "eu-audit.jsonl").is_symlink())
 
 
 if __name__ == "__main__":
