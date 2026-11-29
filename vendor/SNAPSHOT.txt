@@ -1,19 +1,23 @@
 # Source snapshots vendored into eu-monitor-installer.
-# Community tree refreshed 2026-11-19 from eu-ec-detect-community main
-# merge commit of PR #10 (example scope uses RFC 5737 192.0.2.0/24,
-# not private 10.0.0.0/24). The companion
-# repository's GitHub Actions workflow and dependabot config are
+# Community tree refreshed 2026-11-29 from eu-ec-detect-community branch
+# fix/apply-host-gate-audit-2026-11-29 (commit c22823dca795ac72c3d701bf008580dc75e67214):
+# apply hostname gate, audit log, and policy-route checks. This is a
+# pre-merge snapshot of that PR branch. After the community PR merges,
+# re-point community_commit at the main merge commit and set
+# community_branch=main.
+# The companion repository's GitHub Actions workflow and dependabot config are
 # not vendored; this installer's CI lives in .github/workflows/.
 # Wazuh tree refreshed 2026-11-22 from eu-wazuh-detections main (merge of
 # PR #9): full tree except .github/workflows and dependabot config.
 
 community_tree=eu-ec-detect-community
 community_origin=https://github.com/bravo1alpha95-dev/eu-ec-detect-community
-community_commit=7a181fc055bda3c6f46648bcfd2006a334cd2873
-community_branch=main
+community_commit=c22823dca795ac72c3d701bf008580dc75e67214
+community_branch=fix/apply-host-gate-audit-2026-11-29
 wazuh_tree=eu-wazuh-detections
 wazuh_origin=https://github.com/bravo1alpha95-dev/eu-wazuh-detections
 wazuh_commit=8a9433635421e9cf693ed11108a0b4495c52fc26
 wazuh_branch=main
-snapshotted_at=2026-11-22
+snapshotted_at=2026-11-29
 # The 192.0.2.0/24 addresses in vendored examples are RFC 5737 placeholders.
+# Re-pin community_commit after the community host-gate PR merges.
