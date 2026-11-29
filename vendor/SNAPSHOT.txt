@@ -1,11 +1,8 @@
 # Source snapshots vendored into eu-monitor-installer.
-# Community tree refreshed 2026-11-29 from eu-ec-detect-community branch
-# fix/apply-host-gate-audit-2026-11-29 (commit 3581f06a10d3c20a0ff28e2e38b8b748e38d771f):
+# Community tree refreshed 2026-11-29 from eu-ec-detect-community main
+# after squash-merge of PR #11 (commit 26ffeda312f123841fdf78c3161a064d2d132b76):
 # apply hostname gate, audit log, policy-route checks, and fail-closed
-# apply route checks (EU_ALLOW_UNISOLATED=1 logged override). This is a
-# pre-merge snapshot of that PR branch. After the community PR merges,
-# re-point community_commit at the main merge commit and set
-# community_branch=main.
+# apply route checks (EU_ALLOW_UNISOLATED=1 logged override).
 # The companion repository's GitHub Actions workflow and dependabot config are
 # not vendored; this installer's CI lives in .github/workflows/.
 # Wazuh tree refreshed 2026-11-22 from eu-wazuh-detections main (merge of
@@ -13,12 +10,11 @@
 
 community_tree=eu-ec-detect-community
 community_origin=https://github.com/bravo1alpha95-dev/eu-ec-detect-community
-community_commit=3581f06a10d3c20a0ff28e2e38b8b748e38d771f
-community_branch=fix/apply-host-gate-audit-2026-11-29
+community_commit=26ffeda312f123841fdf78c3161a064d2d132b76
+community_branch=main
 wazuh_tree=eu-wazuh-detections
 wazuh_origin=https://github.com/bravo1alpha95-dev/eu-wazuh-detections
 wazuh_commit=8a9433635421e9cf693ed11108a0b4495c52fc26
 wazuh_branch=main
 snapshotted_at=2026-11-29
 # The 192.0.2.0/24 addresses in vendored examples are RFC 5737 placeholders.
-# Re-pin community_commit after the community host-gate PR merges.
