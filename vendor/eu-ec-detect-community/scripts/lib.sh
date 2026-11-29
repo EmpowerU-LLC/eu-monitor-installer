@@ -700,9 +700,11 @@ eu_require_roe() {
 }
 
 # eu_check_routes WHO [policy]: route/isolation check (CIDR math, no Python).
-# policy=strict (default): same fail-closed gate as eu_isolation_gate (exit 4,
-# with EU_ENV=prod / EU_ALLOW_UNISOLATED=1 overrides logged).
-# policy=advisory: warn on failure unless EU_FAIL_CLOSED=1, which upgrades to strict.
+# Default (strict): same fail-closed gate as eu_isolation_gate (exit 4),
+# with EU_ENV=prod / EU_ALLOW_UNISOLATED=1 overrides logged to
+# reports/isolation-override.log. EU_FAIL_CLOSED is a legacy no-op here:
+# it does not relax a strict check, and an explicit "advisory" policy is
+# only for non-apply callers. Apply uses the default fail-closed path.
 # Route checks use bash CIDR math (cidr_overlap/cidr_contains): 0.0.0.0/0 and
 # ::/0 count as default, `ip route show table all` and `ip rule show` are
 # parsed, and a lab-owned prefix is not flagged as a protected collision.

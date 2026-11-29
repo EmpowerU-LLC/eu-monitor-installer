@@ -4,7 +4,7 @@
 #   1. CONFIRM=yes
 #   2. scope/roe.md Status: AUTHORIZED
 #   3. hostname matches EU_OPS_HOST or EU_OPS_HOSTS (fail closed; apply only)
-#   4. route check (advisory unless EU_FAIL_CLOSED=1)
+#   4. route check (fail closed; opt out with EU_ALLOW_UNISOLATED=1, logged)
 # Safe scaffolding only: Wazuh agent install outline and local config stubs.
 # Does not push packages or change firewall/SSH/sudoers without further explicit flags.
 set -euo pipefail
@@ -26,12 +26,14 @@ echo "[apply] Mode: $( [[ $DRY_RUN -eq 1 ]] && echo DRY-RUN || echo APPLY )"
 echo "[apply] Host: $(hostname) | User: $(id -un) | Date: $(iso_date)"
 
 # Community: the host gate and route check run only on apply (CONFIRM=yes).
-# eu_check_routes is advisory unless EU_FAIL_CLOSED=1, matching preflight's
-# eu_scope_check opt-in. The host gate itself is fail-closed on apply.
+# Both are fail-closed. A route collision exits 4 unless the operator sets
+# EU_ALLOW_UNISOLATED=1 (logged to reports/isolation-override.log), matching
+# the lab. EU_ENV=prod also skips the lab isolation gate (logged). EU_FAIL_CLOSED
+# is a legacy no-op on this path: apply is already fail-closed.
 ROE_OK=0
 if [[ $DRY_RUN -eq 0 ]]; then
   eu_require_ops_host apply
-  eu_check_routes apply advisory
+  eu_check_routes apply
   eu_require_confirm
   eu_require_roe scope/roe.md
   ROE_OK=1
