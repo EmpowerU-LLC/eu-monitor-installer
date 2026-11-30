@@ -388,11 +388,6 @@ eu_rules() {
     }'
 }
 
-# _eu_is_default_dest DEST: 0 if DEST is a default route (including 0.0.0.0/0, ::/0).
-_eu_is_default_dest() {
-  [[ "$1" == default || "$1" == 0.0.0.0/0 || "$1" == ::/0 ]]
-}
-
 # eu_isolation_check LAB_CIDRS [PROTECTED_CIDRS]: fail-closed lab isolation test.
 # Prints one "[isolation] FAIL: ..." line per problem (interface names only; no
 # addresses, since stdout often ends up in cron mail or CI logs) and returns 1 if any.
@@ -424,7 +419,7 @@ eu_isolation_check() {
     if [[ "$dev" =~ $EU_VPN_IF_RE ]]; then
       echo "[isolation] FAIL: route via VPN/overlay interface $dev"; fails=$((fails + 1)); continue
     fi
-    if _eu_is_default_dest "$dest"; then
+    if [[ "$dest" == default ]]; then
       if [[ "$via" == - ]] || ! cidr_list_contains "$lab" "$via"; then
         echo "[isolation] FAIL: default route on $dev (table ${tbl:-main}) does not use a lab gateway"; fails=$((fails + 1))
       fi
@@ -549,9 +544,8 @@ eu_scope_check() {
   echo "[$who] WARN: $msg. Confirm this host is in authorized scope (set EU_FAIL_CLOSED=1 to enforce)."
 }
 
-# ---------- Standard preflight wrappers (stable names for a later shared lib) ----------
-# Night Agents Engineer will build on these names. Parsing .env as data only;
-# never `set -a; . .env` or otherwise source it.
+# ---------- Standard preflight wrappers ----------
+# .env is parsed as data only; never `set -a; . .env` or otherwise source it.
 
 # eu_load_env [FILE]: load .env as data via load_env. Resolves FILE relative to
 # the repository root (ROOT if set, otherwise the parent of this library).
@@ -699,31 +693,7 @@ eu_require_roe() {
   exit 1
 }
 
-# eu_check_routes WHO [policy]: route/isolation check (CIDR math, no Python).
-# Default (strict): same fail-closed gate as eu_isolation_gate (exit 4),
-# with EU_ENV=prod / EU_ALLOW_UNISOLATED=1 overrides logged to
-# reports/isolation-override.log. EU_FAIL_CLOSED is a legacy no-op here:
-# it does not relax a strict check, and an explicit "advisory" policy is
-# only for non-apply callers. Apply uses the default fail-closed path.
-# Route checks use bash CIDR math (cidr_overlap/cidr_contains): 0.0.0.0/0 and
-# ::/0 count as default, `ip route show table all` and `ip rule show` are
-# parsed, and a lab-owned prefix is not flagged as a protected collision.
+# eu_check_routes WHO: fail-closed route/isolation gate (see eu_isolation_gate).
 eu_check_routes() {
-  local who=${1:-routes} policy=${2:-strict} lab
-  lab=$(eu_lab_cidrs)
-  if [[ "$policy" == advisory && "${EU_FAIL_CLOSED:-}" != 1 ]]; then
-    if [[ -z "${lab//[, ]/}" ]]; then
-      echo "[$who] INFO: EU_LAB_CIDRS unset; skipping lab isolation. Set EU_FAIL_CLOSED=1 and EU_LAB_CIDRS or EU_PROTECTED_CIDRS to enforce route checks."
-      return 0
-    fi
-    local out
-    if out=$(eu_isolation_check "$lab" "${EU_PROTECTED_CIDRS:-}"); then
-      echo "[$who] INFO: route/isolation check passed."
-      return 0
-    fi
-    printf '%s\n' "$out"
-    echo "[$who] WARN: route/isolation check failed. Set EU_FAIL_CLOSED=1 to enforce."
-    return 0
-  fi
-  eu_isolation_gate "$who"
+  eu_isolation_gate "${1:-routes}"
 }
