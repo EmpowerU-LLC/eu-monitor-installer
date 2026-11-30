@@ -46,6 +46,32 @@ class Installer(unittest.TestCase):
         self.assertIn("DRY-RUN", result.stdout)
         self.assertFalse(self.prefix.exists())
 
+    def test_unsafe_paths_are_refused(self):
+        self.roe.write_text(AUTHORIZED_ROE)
+        cases = (
+            ["--prefix", "relative/prefix"],
+            ["--prefix", "/opt/eu\nx"],
+            ["--prefix", "/opt/../etc"],
+            ["--prefix", ""],
+            ["--with-wazuh-rules", "--wazuh-rules-dir", "rules"],
+            ["--with-wazuh-rules", "--wazuh-rules-dir", "/var/ossec/etc/rules\x1b"],
+            ["--roe", "../roe.md"],
+            ["--roe", "-x"],
+        )
+        for extra in cases:
+            with self.subTest(args=extra):
+                cmd = ["/bin/bash", str(INSTALL), "--prefix", str(self.prefix), "--roe", str(self.roe), *extra]
+                r = subprocess.run(cmd, env=dict(os.environ, CONFIRM="yes"), capture_output=True, text=True, timeout=60)
+                self.assertNotEqual(r.returncode, 0, r.stdout)
+                self.assertIn("unsafe", r.stderr)
+                self.assertFalse(self.prefix.exists())
+        link = Path(self.tmp.name) / "roe-link.md"
+        link.symlink_to(self.roe)
+        cmd = ["/bin/bash", str(INSTALL), "--prefix", str(self.prefix), "--roe", str(link)]
+        r = subprocess.run(cmd, env=dict(os.environ, CONFIRM="yes"), capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(self.prefix.exists())
+
     def test_confirm_without_roe_is_refused(self):
         self.roe.write_text("Status: DRAFT\n- Authorizer / program: (fill)\n")
         result = self.run_install(confirm=True)

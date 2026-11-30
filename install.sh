@@ -62,21 +62,22 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# Refuse obviously unsafe destinations (symlink prefix, path traversal in args).
-case "$PREFIX" in
-  ''|-*|*..*)
-    echo "[install] ERROR: unsafe --prefix" >&2
-    exit 1
-    ;;
-esac
-# Same rule for the rules destination: it decides where root writes rules and
-# (via its parent directory) decoders, so no option-like or '..' paths.
-case "$WAZUH_RULES_DIR" in
-  ''|-*|*..*)
-    echo "[install] ERROR: unsafe --wazuh-rules-dir" >&2
-    exit 1
-    ;;
-esac
+# Refuse unsafe destinations and inputs before anything else: empty values, relative
+# paths, option-like values, any '..', and control characters (a newline or escape in a
+# path would split log lines and could confuse later tooling). The rules destination
+# decides where root writes rules and (via its parent directory) decoders.
+# install_path_ok VALUE: 0 if VALUE is a safe absolute path.
+install_path_ok() {
+  [[ -n "$1" && "$1" == /* && "$1" != *..* && ! "$1" =~ [[:cntrl:]] ]]
+}
+install_path_ok "$PREFIX" || { echo "[install] ERROR: unsafe --prefix (absolute path, no '..' or control characters)" >&2; exit 1; }
+install_path_ok "$WAZUH_RULES_DIR" || { echo "[install] ERROR: unsafe --wazuh-rules-dir (absolute path, no '..' or control characters)" >&2; exit 1; }
+# The ROE may be relative (resolved from the current directory) but follows the same
+# character rules, and must not be a symlink.
+if [[ -z "$ROE" || "$ROE" == -* || "$ROE" == *..* || "$ROE" =~ [[:cntrl:]] || -L "$ROE" ]]; then
+  echo "[install] ERROR: unsafe --roe/EU_ROE (no '..', leading '-', control characters, or symlink)" >&2
+  exit 1
+fi
 
 SRC_SCRIPTS="$ROOT/vendor/eu-ec-detect-community"
 SRC_RULES="$ROOT/vendor/eu-wazuh-detections"
