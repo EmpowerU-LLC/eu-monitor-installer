@@ -56,6 +56,13 @@ if (( off == 0 )); then TZ_IN_WINDOW="Etc/GMT"
 elif (( off > 0 )); then TZ_IN_WINDOW="Etc/GMT-$off"   # POSIX sign is inverted
 else TZ_IN_WINDOW="Etc/GMT+$(( -off ))"; fi
 
+# Mount every rule file in rules/ (eu_ec_detect_rules.xml, eu_behavioral_rules.xml, ...).
+RULE_MOUNTS=()
+for f in "$ROOT"/rules/*.xml; do
+  RULE_MOUNTS+=(-v "$f:/wazuh-config-mount/etc/rules/$(basename "$f"):ro")
+done
+(( ${#RULE_MOUNTS[@]} > 0 )) || { echo "No rule files in $ROOT/rules." >&2; exit 2; }
+
 NAME="eu-logtest-${EU_WAZUH_VERSION//./-}-$$"
 cleanup() {
   if [[ "$EU_LOGTEST_KEEP" != "yes" ]]; then
@@ -79,7 +86,7 @@ echo "== wazuh-logtest matrix entry: $EU_WAZUH_IMAGE:$EU_WAZUH_VERSION (manager 
 # shellcheck disable=SC2016  # $EU_LOGTEST_ZONE expands inside the container
 "${DC[@]}" run -d --name "$NAME" -e "EU_LOGTEST_ZONE=$TZ_IN_WINDOW" \
   --entrypoint /bin/sh \
-  -v "$ROOT/rules/eu_ec_detect_rules.xml:/wazuh-config-mount/etc/rules/eu_ec_detect_rules.xml:ro" \
+  "${RULE_MOUNTS[@]}" \
   -v "$ROOT/decoders/eu_ec_detect_decoders.xml:/wazuh-config-mount/etc/decoders/eu_ec_detect_decoders.xml:ro" \
   "$EU_WAZUH_IMAGE:$EU_WAZUH_VERSION" \
   -c 'cp "/usr/share/zoneinfo/$EU_LOGTEST_ZONE" /wazuh-config-mount/etc/localtime && ln -sf "/usr/share/zoneinfo/$EU_LOGTEST_ZONE" /etc/localtime && exec /init' >/dev/null
@@ -93,6 +100,14 @@ until "${DC[@]}" exec "$NAME" grep -q "Logtest started" /var/ossec/logs/ossec.lo
     "${DC[@]}" exec "$NAME" tail -n 40 /var/ossec/logs/ossec.log >&2 || "${DC[@]}" logs --tail 40 "$NAME" >&2 || true
     exit 2
   fi
+  # A rule or decoder syntax error stops analysisd for good; fail now
+  # instead of waiting for the timeout.
+  crit="$("${DC[@]}" exec "$NAME" grep -E "wazuh-analysisd: (ERROR|CRITICAL)" /var/ossec/logs/ossec.log 2>/dev/null || true)"
+  if grep -q "CRITICAL" <<<"$crit"; then
+    echo "wazuh-analysisd failed to load the ruleset:" >&2
+    echo "$crit" >&2
+    exit 1
+  fi
   if [[ "$("${DC[@]}" inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" != "true" ]]; then
     echo "Manager container exited. Logs:" >&2
     "${DC[@]}" logs --tail 60 "$NAME" >&2 || true
@@ -101,15 +116,17 @@ until "${DC[@]}" exec "$NAME" grep -q "Logtest started" /var/ossec/logs/ossec.lo
   sleep 3
 done
 
-if ! "${DC[@]}" exec "$NAME" test -f /var/ossec/etc/rules/eu_ec_detect_rules.xml; then
-  echo "eu_ec_detect_rules.xml is not in /var/ossec/etc/rules/ after start-up." >&2
-  exit 2
-fi
+for f in "$ROOT"/rules/*.xml; do
+  if ! "${DC[@]}" exec "$NAME" test -f "/var/ossec/etc/rules/$(basename "$f")"; then
+    echo "$(basename "$f") is not in /var/ossec/etc/rules/ after start-up." >&2
+    exit 2
+  fi
+done
 version_json="$("${DC[@]}" exec "$NAME" cat /var/ossec/VERSION.json 2>/dev/null || true)"
 [[ -n "$version_json" ]] && echo "VERSION.json: $(echo "$version_json" | tr -d '\n ')"
 
 # Any rule or decoder load problem that mentions our files is a failure.
-load_errors="$("${DC[@]}" exec "$NAME" grep -E "(ERROR|CRITICAL).*(eu_ec_detect|rule|decoder)" /var/ossec/logs/ossec.log 2>/dev/null || true)"
+load_errors="$("${DC[@]}" exec "$NAME" grep -E "(ERROR|CRITICAL).*(eu_ec_detect|eu_behavioral|rule|decoder)" /var/ossec/logs/ossec.log 2>/dev/null || true)"
 if [[ -n "$load_errors" ]]; then
   echo "Rule or decoder load errors in ossec.log:" >&2
   echo "$load_errors" >&2

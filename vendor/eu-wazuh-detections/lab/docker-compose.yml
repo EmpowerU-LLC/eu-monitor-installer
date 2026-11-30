@@ -28,6 +28,7 @@ services:
       - manager-etc:/var/ossec/etc
       - ./manager/agent.conf:/var/ossec/etc/shared/default/agent.conf
       - ../rules/eu_ec_detect_rules.xml:/var/ossec/etc/rules/eu_ec_detect_rules.xml:ro
+      - ../rules/eu_behavioral_rules.xml:/var/ossec/etc/rules/eu_behavioral_rules.xml:ro
       - ../decoders/eu_ec_detect_decoders.xml:/var/ossec/etc/decoders/eu_ec_detect_decoders.xml:ro
     environment:
       - TZ=America/New_York

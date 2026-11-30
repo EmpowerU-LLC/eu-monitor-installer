@@ -235,7 +235,7 @@ fi
 copy_tree "$SRC_SCRIPTS" "$PREFIX"
 
 # Entrypoints must be executable after copy (some filesystems drop the bit).
-for s in 00_preflight.sh 10_collect.sh 20_apply.sh anomaly-checks.sh easy-run.sh hardening-audit.sh; do
+for s in 00_preflight.sh 10_collect.sh 20_apply.sh anomaly-checks.sh easy-run.sh hardening-audit.sh eu_behavior.py; do
   chmod 755 "$PREFIX/scripts/$s"
 done
 chmod 755 "$PREFIX/scripts/lib.sh"
@@ -261,7 +261,10 @@ if [[ $WITH_WAZUH -eq 1 ]]; then
     fi
   fi
   mkdir -p "$WAZUH_RULES_DIR"
-  cp -a --no-preserve=ownership "$SRC_RULES/rules/eu_ec_detect_rules.xml" "$WAZUH_RULES_DIR/eu_ec_detect_rules.xml"
+  for rules_file in eu_ec_detect_rules.xml eu_behavioral_rules.xml; do
+    cp -a --no-preserve=ownership "$SRC_RULES/rules/$rules_file" "$WAZUH_RULES_DIR/$rules_file"
+    echo "[install] Wrote $WAZUH_RULES_DIR/$rules_file"
+  done
   # Decoders go next to rules only when a decoders directory already exists
   # (typical Wazuh layout: /var/ossec/etc/decoders). Never invent a sibling
   # under a test prefix unless asked.
@@ -273,8 +276,7 @@ if [[ $WITH_WAZUH -eq 1 ]]; then
     echo "[install] INFO: no decoders directory at $decoder_dest; skipped optional decoder copy."
     echo "[install] Rules do not depend on the optional decoder."
   fi
-  echo "[install] Wrote $WAZUH_RULES_DIR/eu_ec_detect_rules.xml"
-  echo "[install] Validate with wazuh-logtest on your manager before reload. Rules pass wazuh-logtest on Wazuh 4.8.2-4.14.10 (FIM rules: live 4.14.10 lab only)."
+  echo "[install] Validate with wazuh-logtest on your manager before reload. Rules pass wazuh-logtest on Wazuh 4.8.2-4.14.10 (FIM rules 100020, 100021, and 100034-100039: live 4.14.10 lab only)."
 fi
 
 echo "[install] Installed community toolkit at $PREFIX"

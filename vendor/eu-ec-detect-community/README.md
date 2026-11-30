@@ -52,6 +52,7 @@ Set `Status: AUTHORIZED` in `scope/roe.md` only after every `(fill)` field is co
 | `scripts/00_preflight.sh` | Checks tools, permissions, `.env`, and ROE; creates `reports/` |
 | `scripts/10_collect.sh` | Read-only evidence collection (users, listeners, logins, SSH/sudo excerpts) |
 | `scripts/anomaly-checks.sh` | Compares current listeners to a per-host baseline with a checksum sidecar |
+| `scripts/eu_behavior.py` | Read-only behavioral baseline and anomaly scorer (process lineage, listeners, outbound connections, file-change counts, beacon interval regularity). See [docs/BEHAVIORAL-DETECTION.md](docs/BEHAVIORAL-DETECTION.md) |
 | `scripts/hardening-audit.sh` | Read-only CIS-style hardening audit (SSH, sudoers, firewall, permissions, updates, auditd, password aging) with PASS / WARN / FAIL output |
 | `scripts/20_apply.sh` | Dry-run scaffolding for a Wazuh agent; mutates only with `CONFIRM=yes`, a valid ROE, and a matching `EU_OPS_HOST` |
 | `scripts/lib.sh` | Shared helpers: env parsing, redaction, ROE gate, path guards, JSON escaping |
@@ -83,6 +84,22 @@ The report (`reports/<role>-hardening-audit-<host>-<timestamp>.txt`) and its JSO
 
 `EU_AUDIT_ROOT=/mnt/image` audits the files of a mounted image or test fixture instead of `/`; live firewall and service checks are skipped in that mode. SSH parsing follows `Include` files and sshd's first-value-wins rule but does not evaluate `Match` blocks, so confirm SSH with `sudo sshd -T` before acting. This is a subset of CIS items, not a full benchmark or a compliance attestation.
 
+## Behavioral baseline and anomaly scoring
+
+`scripts/eu_behavior.py` (Python 3 standard library only) learns what is normal on one host from repeated read-only snapshots and flags deviations: unusual parent/child process chains and command lines, new listeners, outbound connections to destinations or ports the process never used, connection counts and file-change counts far above the baseline (z-score), ransom-note style file names, and regular-interval "beacon" traffic in connection logs. Findings are leads for a human to review, not verdicts. No detection rate has been measured. Read [docs/BEHAVIORAL-DETECTION.md](docs/BEHAVIORAL-DETECTION.md) for the method and its limits before relying on it.
+
+```bash
+# Several times across normal operation (cron every 15-60 min for a week is a reasonable start):
+EU_BEHAVIOR_WATCH=/srv/share:/home python3 scripts/eu_behavior.py snapshot
+python3 scripts/eu_behavior.py baseline reports/behavior/snapshots/*.json
+# Later: take a snapshot and score it
+python3 scripts/eu_behavior.py score reports/behavior/snapshots/<new-snapshot>.json
+# Beacons and large transfers from a connection log (EmpowerU JSONL or Zeek conn.log JSON)
+python3 scripts/eu_behavior.py beacon conn.log
+```
+
+Exit codes: **0** no findings, **1** findings, **2** usage, unsafe path, or baseline integrity failure, **3** operational failure.
+
 ## Evidence handling
 
 - All output goes under `reports/` (gitignored).
@@ -102,6 +119,7 @@ shellcheck -x scripts/*.sh
 python3 tests/test_regressions.py
 python3 tests/test_hardening_audit.py
 python3 tests/test_community_hygiene.py
+python3 tests/test_behavior.py
 ```
 
 Tests use private temporary fixtures and synthetic inputs, including missing or empty `ss`, symlinked output paths, invalid ROE, and secret-redaction examples. The hardening-audit tests run against fixture config trees in `tests/fixtures/hardening/` and stub commands that record their arguments, to confirm the audit never changes a file and only issues status queries. They do not install packages, restart services, download artifacts, or change host policy.

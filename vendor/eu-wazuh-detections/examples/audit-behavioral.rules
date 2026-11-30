@@ -1,0 +1,22 @@
+## EmpowerU behavioral rules: auditd rules for Wazuh rules 100030-100033.
+## STARTER file for a Linux host you own. Review before loading:
+##   sudo cp examples/audit-behavioral.rules /etc/audit/rules.d/60-eu-behavioral.rules
+##   sudo augenrules --check && sudo augenrules --load
+## Then have the Wazuh agent read the audit log (see ossec-agent-snippets.conf).
+##
+## Logging every execve is the most complete option and the most expensive.
+## Measure the event rate on a test host before using it in production.
+
+## 1) Every command execution, with the key Wazuh's default list maps to
+##    "command" (etc/lists/audit-keys: audit-wazuh-c). Needed for 100031,
+##    100032, and 100033. 32-bit line included for mixed-arch hosts.
+-a always,exit -F arch=b64 -S execve -k audit-wazuh-c
+-a always,exit -F arch=b32 -S execve -k audit-wazuh-c
+
+## 2) Executions by the web server account (100030). auditd records the
+##    process's own uid, not its parent's name, so the web server is
+##    identified by its account. Debian/Ubuntu use www-data (uid 33); RHEL
+##    uses apache (48) or nginx. Replace with your account. auditctl accepts
+##    the user name or the numeric uid.
+-a always,exit -F arch=b64 -S execve -F euid=www-data -k eu_websrv_exec
+-a always,exit -F arch=b32 -S execve -F euid=www-data -k eu_websrv_exec

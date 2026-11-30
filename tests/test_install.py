@@ -47,6 +47,26 @@ def _set_fixture_mode(path, mode):
     """
     subprocess.run(["chmod", format(mode, "o"), str(path)], check=True)
 
+def _assert_installed_wazuh_rules(testcase, rules_dir):
+    """Both rule files are installed as regular files, owned by this user, mode 0644.
+
+    install.sh copies with cp -a --no-preserve=ownership, so the installing
+    user owns the files and the vendored mode (0644, not world-writable) is kept.
+    """
+    src_dir = ROOT / "vendor/eu-wazuh-detections/rules"
+    for name in ("eu_ec_detect_rules.xml", "eu_behavioral_rules.xml"):
+        path = rules_dir / name
+        testcase.assertTrue(path.is_file(), f"missing {path}")
+        testcase.assertFalse(path.is_symlink(), f"symlink {path}")
+        st = path.stat()
+        testcase.assertEqual(st.st_uid, os.getuid(), f"owner of {path}")
+        testcase.assertEqual(stat.S_IMODE(st.st_mode), 0o644, f"mode of {path}")
+        testcase.assertEqual(path.read_bytes(), (src_dir / name).read_bytes())
+    text = (rules_dir / "eu_behavioral_rules.xml").read_text()
+    for rule_id in range(100030, 100047):
+        testcase.assertIn(f'id="{rule_id}"', text)
+
+
 class Installer(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="eu-install-")
@@ -127,6 +147,9 @@ class Installer(unittest.TestCase):
         self.assertTrue(os.access(self.prefix / "scripts/easy-run.sh", os.X_OK))
         self.assertTrue((self.prefix / "scripts/hardening-audit.sh").is_file())
         self.assertTrue(os.access(self.prefix / "scripts/hardening-audit.sh", os.X_OK))
+        self.assertTrue((self.prefix / "scripts/eu_behavior.py").is_file())
+        self.assertTrue(os.access(self.prefix / "scripts/eu_behavior.py", os.X_OK))
+        self.assertEqual(stat.S_IMODE((self.prefix / "scripts/eu_behavior.py").stat().st_mode), 0o755)
         self.assertTrue((self.prefix / "tests/test_hardening_audit.py").is_file())
         self.assertTrue((self.prefix / "tests/fixtures/hardening/hardened/etc/ssh/sshd_config").is_file())
         self.assertEqual(stat.S_IMODE((self.prefix / "reports").stat().st_mode), 0o700)
@@ -151,9 +174,14 @@ class Installer(unittest.TestCase):
         rules = Path(self.tmp.name) / "rules"
         result = self.run_install("--with-wazuh-rules", "--wazuh-rules-dir", str(rules), confirm=True)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        self.assertTrue((rules / "eu_ec_detect_rules.xml").is_file())
+        _assert_installed_wazuh_rules(self, rules)
+        self.assertIn("Wrote " + str(rules / "eu_behavioral_rules.xml"), result.stdout)
         self.assertIn("skipped optional decoder", result.stdout)
         self.assertFalse((Path(self.tmp.name) / "decoders").exists())
+        # Second apply is idempotent: same files, same owner and mode.
+        result = self.run_install("--with-wazuh-rules", "--wazuh-rules-dir", str(rules), confirm=True)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        _assert_installed_wazuh_rules(self, rules)
 
     def test_symlink_prefix_refused(self):
         self.roe.write_text(AUTHORIZED_ROE)
@@ -328,9 +356,11 @@ class Installer(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
         self.assertIn("must not be world-writable", result.stderr)
         self.assertFalse((rules / "eu_ec_detect_rules.xml").exists())
+        self.assertFalse((rules / "eu_behavioral_rules.xml").exists())
         _set_fixture_mode(rules, 0o770)  # Wazuh's own wazuh:wazuh 770 layout stays accepted
         result = self.run_install("--with-wazuh-rules", "--wazuh-rules-dir", str(rules), confirm=True)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        _assert_installed_wazuh_rules(self, rules)
 
     def test_ansible_role_gates_ops_host(self):
         tasks = (ROOT / "ansible/roles/eu_monitor/tasks/main.yml").read_text()
@@ -341,6 +371,8 @@ class Installer(unittest.TestCase):
         # The gate comes before the first task that writes to the target.
         self.assertLess(tasks.index("- name: Operator hostname gate"), tasks.index("- name: Create the install prefix"))
         self.assertIn('group: "{{ eu_monitor_wazuh_group }}"', tasks)
+        self.assertIn("eu_behavioral_rules.xml", tasks)
+        self.assertIn('mode: "0640"', tasks)
 
     def test_vendored_fim_test_ignores_stale_alerts(self):
         text = (ROOT / "vendor/eu-wazuh-detections/lab/fim-test.sh").read_text()

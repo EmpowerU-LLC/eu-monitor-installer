@@ -30,3 +30,11 @@ docker exec -i eu-wazuh-logtest /var/ossec/bin/wazuh-logtest < tests/samples/100
 The FIM `.json` samples are the agent event format documented in Wazuh 4.x. On 4.14.10, `wazuh-logtest` does **not** invoke the FIM plugin decoder (`syscheck_integrity_changed`), so those samples will not produce rule 550 / 100020 / 100021 through logtest. They are included as a reference for a live syscheck event.
 
 Results from the 2026-11-13 run against `wazuh/wazuh-manager:4.14.10` are in [docs/LOGTEST.md](../../docs/LOGTEST.md).
+
+## Behavioral samples (100030-100046)
+
+- `1000(30|31|32|33)-*.log`: synthetic auditd records (SYSCALL, EXECVE, CWD, PATH on one line, as the Wazuh agent groups them). Arguments that contain spaces are hex-encoded, as auditd writes them. Files with `-neg-` in the name must **not** fire the listed behavioral rule (`tests/logtest/expected.tsv`, third column).
+- `1000(40|41|...|46)-*.json`: synthetic findings in the format `eu_behavior.py` (eu-ec-detect-community) writes with `--wazuh-jsonl`. Destinations are pseudonymized tokens, as the scorer emits them.
+- Addresses inside command lines use RFC 5737 documentation ranges.
+
+`tests/logtest/run-logtest.sh` mounts every file in `rules/`, so these run with the rest of the matrix. The FIM behavioral rules (100034-100039) cannot fire in logtest; see [docs/BEHAVIORAL-DETECTION.md](../../docs/BEHAVIORAL-DETECTION.md) for the live test.
