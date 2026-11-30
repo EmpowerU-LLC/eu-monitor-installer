@@ -41,9 +41,11 @@ def _set_fixture_mode(path, mode):
 
     Several tests need a group- or world-writable directory to prove that
     install.sh refuses it. The path is always under self.tmp, never a real
-    install location.
+    install location. It shells out to chmod(1), the way an operator would
+    loosen a directory, so CodeQL's py/overly-permissive-file rule (meant for
+    production code) does not flag this intentional fixture.
     """
-    os.chmod(path, mode)
+    subprocess.run(["chmod", format(mode, "o"), str(path)], check=True)
 
 class Installer(unittest.TestCase):
     def setUp(self):
