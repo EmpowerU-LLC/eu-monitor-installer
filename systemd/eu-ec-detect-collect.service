@@ -20,6 +20,16 @@ PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=read-only
 ReadWritePaths=/opt/eu-ec-detect/reports
+# Extra sandboxing for a read-only collector (it reads logs and runs ip/ss/ps; it never
+# loads modules, writes sysctls or needs set-uid helpers).
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

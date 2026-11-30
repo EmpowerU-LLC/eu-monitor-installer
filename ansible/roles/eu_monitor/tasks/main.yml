@@ -23,6 +23,37 @@
   become: false
   changed_when: false
 
+- name: Read the target short hostname for the operator hostname gate (read-only)
+  ansible.builtin.command:
+    argv:
+      - hostname
+      - -s
+  register: eu_monitor_target_hostname
+  changed_when: false
+  check_mode: false
+
+- name: Operator hostname gate (exact eu_monitor_ops_host match before a real apply)
+  when: not ansible_check_mode
+  ansible.builtin.assert:
+    that:
+      - eu_monitor_ops_host is string
+      - eu_monitor_ops_host is match('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
+      - "'..' not in eu_monitor_ops_host"
+      - eu_monitor_target_hostname.stdout == eu_monitor_ops_host
+    fail_msg: >-
+      Refusing to mutate: set eu_monitor_ops_host for this host in the inventory to its exact
+      `hostname -s` (case-sensitive). Unset, invalid or mismatched values fail closed, like
+      EU_OPS_HOST in install.sh.
+    quiet: true
+
+- name: Report the operator hostname gate in check mode
+  when: ansible_check_mode
+  ansible.builtin.debug:
+    msg: >-
+      Hostname gate would
+      {{ 'pass' if (eu_monitor_ops_host | length > 0 and eu_monitor_target_hostname.stdout == eu_monitor_ops_host)
+         else 'REFUSE a real apply (set eu_monitor_ops_host to the target hostname -s)' }}
+
 - name: Check whether the install prefix already exists
   ansible.builtin.stat:
     path: "{{ eu_monitor_prefix }}"
@@ -45,7 +76,9 @@
     that:
       - eu_monitor_prefix_stat.stat.isdir | default(false)
       - not (eu_monitor_prefix_stat.stat.islnk | default(false))
-    fail_msg: "{{ eu_monitor_prefix }} must be a real directory"
+      - not (eu_monitor_prefix_stat.stat.wgrp | default(false))
+      - not (eu_monitor_prefix_stat.stat.woth | default(false))
+    fail_msg: "{{ eu_monitor_prefix }} must be a real directory that is not group- or world-writable"
 
 - name: Create the reports directory
   ansible.builtin.file:
@@ -154,12 +187,23 @@
       ansible.builtin.file:
         path: "{{ eu_monitor_wazuh_rules_dir }}"
         state: directory
+        group: "{{ eu_monitor_wazuh_group }}"
         mode: "0750"
+
+    - name: Refuse a world-writable or symlinked Wazuh rules directory
+      when: eu_monitor_rules_dir_stat.stat.exists
+      ansible.builtin.assert:
+        that:
+          - eu_monitor_rules_dir_stat.stat.isdir | default(false)
+          - not (eu_monitor_rules_dir_stat.stat.islnk | default(false))
+          - not (eu_monitor_rules_dir_stat.stat.woth | default(false))
+        fail_msg: "{{ eu_monitor_wazuh_rules_dir }} must be a real directory that is not world-writable"
 
     - name: Install the custom rules file
       ansible.builtin.copy:
         src: "{{ eu_monitor_wazuh_src }}/rules/eu_ec_detect_rules.xml"
         dest: "{{ eu_monitor_wazuh_rules_dir }}/eu_ec_detect_rules.xml"
+        group: "{{ eu_monitor_wazuh_group }}"
         mode: "0640"
 
     - name: Check whether the optional decoders directory already exists
@@ -172,6 +216,7 @@
       ansible.builtin.copy:
         src: "{{ eu_monitor_wazuh_src }}/decoders/eu_ec_detect_decoders.xml"
         dest: "{{ eu_monitor_wazuh_decoders_dir }}/eu_ec_detect_decoders.xml"
+        group: "{{ eu_monitor_wazuh_group }}"
         mode: "0640"
 
 - name: Remind the operator that packages and timers were not touched
