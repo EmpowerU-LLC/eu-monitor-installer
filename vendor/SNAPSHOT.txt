@@ -1,8 +1,9 @@
 # Source snapshots vendored into eu-monitor-installer.
 # Community tree refreshed 2026-11-30 from eu-ec-detect-community main
-# after the merge of PR #14 (commit
-# 7a038a0879eeda3af519433118008ea4c9c1bf11): lib.sh drops the unused
-# advisory route-check path and stale comments. No behavior change.
+# after the merge of PR #16 (commit
+# 5f88938025b9bf781046178634de1f9f511804f5): strict shared .env parser,
+# eu_safe_path, .env.example permission check, and bats regressions (also
+# includes PR #15 tests/bats).
 # The companion repository's GitHub Actions workflow and dependabot config are
 # not vendored; this installer's CI lives in .github/workflows/.
 # Wazuh tree refreshed 2026-11-22 from eu-wazuh-detections main (merge of
@@ -10,7 +11,7 @@
 
 community_tree=eu-ec-detect-community
 community_origin=https://github.com/EmpowerU-LLC/eu-ec-detect-community
-community_commit=7a038a0879eeda3af519433118008ea4c9c1bf11
+community_commit=5f88938025b9bf781046178634de1f9f511804f5
 community_branch=main
 wazuh_tree=eu-wazuh-detections
 wazuh_origin=https://github.com/bravo1alpha95-dev/eu-wazuh-detections
