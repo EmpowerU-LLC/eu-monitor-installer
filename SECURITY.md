@@ -7,6 +7,7 @@ Please report security issues privately to **bravo1alpha95@gmail.com**. Do not o
 ## Design
 
 - Dry-run (or Ansible `--check`) is the default. Actual writes require `CONFIRM=yes` / `eu_monitor_confirm=yes` **and** a completed ROE with `Status: AUTHORIZED`.
+- Actual writes also require the operator hostname gate: `EU_OPS_HOST` (install.sh) or `eu_monitor_ops_host` (Ansible) must exactly match the target's `hostname -s`, or the run stops (install.sh exits 4). install.sh also runs the toolkit's fail-closed route check (exit 4; `EU_ENV=prod` or `EU_ALLOW_UNISOLATED=1` overrides are logged).
 - The installer copies vendored files. It does not download vendor packages, import GPG keys, enable systemd timers, or restart a Wazuh manager.
 - Destinations that are symlinks are refused.
 - Filled `scope/roe.md` and `scope/inventory.md` at the destination are not overwritten.

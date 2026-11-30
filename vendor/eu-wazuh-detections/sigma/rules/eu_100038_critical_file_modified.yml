@@ -1,0 +1,52 @@
+title: EmpowerU 100038 - Identity, Scheduler, Loader, or Service File Modified
+id: 51ad70b2-0624-408d-bcab-ff59a7ecf6e6
+status: experimental
+description: |
+    Port of Wazuh rule 100038 (FIM modified, Wazuh 550). Extends 100020 and 100021 to
+    account databases, cron, systemd units, the dynamic loader preload file, PAM, shell
+    profiles, and SSH authorized_keys.
+references:
+    - https://github.com/EmpowerU-LLC/eu-wazuh-detections/blob/main/rules/eu_behavioral_rules.xml
+    - https://github.com/EmpowerU-LLC/eu-wazuh-detections/blob/main/docs/BEHAVIORAL-DETECTION.md
+    - https://attack.mitre.org/techniques/T1098/
+    - https://attack.mitre.org/techniques/T1053/003/
+author: EmpowerU LLC
+date: 2026-11-30
+tags:
+    - attack.persistence
+    - attack.t1098
+    - attack.t1543.002
+    - attack.t1053.003
+logsource:
+    category: file_change
+    product: linux
+detection:
+    selection_exact:
+        TargetFilename:
+            - '/etc/passwd'
+            - '/etc/shadow'
+            - '/etc/group'
+            - '/etc/gshadow'
+            - '/etc/crontab'
+            - '/etc/ld.so.preload'
+            - '/etc/rc.local'
+            - '/etc/profile'
+            - '/etc/bash.bashrc'
+            - '/root/.ssh/authorized_keys'
+    selection_prefix:
+        TargetFilename|startswith:
+            - '/etc/pam.d/'
+            - '/etc/cron.d/'
+            - '/etc/cron.hourly/'
+            - '/etc/cron.daily/'
+            - '/etc/cron.weekly/'
+            - '/etc/cron.monthly/'
+            - '/etc/systemd/system/'
+            - '/etc/profile.d/'
+            - '/var/spool/cron/'
+    selection_user_keys:
+        TargetFilename|re: '^/home/[^/]+/\.ssh/authorized_keys$'
+    condition: 1 of selection_*
+falsepositives:
+    - User and package management, configuration-management runs
+level: high

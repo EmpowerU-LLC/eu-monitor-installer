@@ -2,7 +2,8 @@
 # Install the EmpowerU community monitoring toolkit.
 # Dry-run (recommended first run):
 #   ansible-playbook site.yml --check
-# Apply (requires an authorized ROE and explicit confirm):
+# Apply (requires an authorized ROE, explicit confirm, and eu_monitor_ops_host set per host
+# in the inventory to that host's exact `hostname -s`; a missing or wrong value fails closed):
 #   ansible-playbook site.yml -e eu_monitor_confirm=yes -e eu_monitor_roe_path=/path/to/roe.md
 #
 # This playbook does not install Wazuh packages, open ports, or enable timers.

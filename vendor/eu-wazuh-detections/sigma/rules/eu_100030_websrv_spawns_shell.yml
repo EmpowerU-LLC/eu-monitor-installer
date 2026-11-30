@@ -1,0 +1,54 @@
+title: EmpowerU 100030 - Web Server Process Spawns a Shell or Interpreter
+id: 10cf8568-2b3e-4fc4-9015-7c33dd03e9cf
+status: experimental
+description: |
+    Port of Wazuh rule 100030. A web server or application server process started a
+    shell or script interpreter, which is common with web shells and remote code
+    execution. The Wazuh rule approximates the parent with the web server account
+    (auditd euid filter); this port uses ParentImage from process-creation telemetry
+    (for example Sysmon for Linux), which is more precise when available.
+references:
+    - https://github.com/EmpowerU-LLC/eu-wazuh-detections/blob/main/rules/eu_behavioral_rules.xml
+    - https://github.com/EmpowerU-LLC/eu-wazuh-detections/blob/main/docs/BEHAVIORAL-DETECTION.md
+    - https://attack.mitre.org/techniques/T1505/003/
+author: EmpowerU LLC
+date: 2026-11-30
+tags:
+    - attack.persistence
+    - attack.t1505.003
+    - attack.execution
+    - attack.t1059.004
+logsource:
+    category: process_creation
+    product: linux
+detection:
+    selection_parent:
+        ParentImage|endswith:
+            - '/nginx'
+            - '/apache2'
+            - '/httpd'
+            - '/lighttpd'
+            - '/caddy'
+            - '/php-fpm'
+            - '/php-cgi'
+            - '/uwsgi'
+            - '/gunicorn'
+    selection_child:
+        Image|endswith:
+            - '/sh'
+            - '/bash'
+            - '/dash'
+            - '/zsh'
+            - '/python'
+            - '/python3'
+            - '/perl'
+            - '/ruby'
+            - '/nc'
+            - '/ncat'
+            - '/socat'
+            - '/busybox'
+    condition: all of selection_*
+falsepositives:
+    - CGI scripts or application frameworks that legitimately shell out (document and exclude them)
+    - Log rotation or health-check hooks run by the web server account
+level: high

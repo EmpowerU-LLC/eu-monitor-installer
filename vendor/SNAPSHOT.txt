@@ -1,20 +1,22 @@
 # Source snapshots vendored into eu-monitor-installer.
-# Community tree refreshed 2026-11-29 from eu-ec-detect-community main
-# after squash-merge of PR #11 (commit 26ffeda312f123841fdf78c3161a064d2d132b76):
-# apply hostname gate, audit log, policy-route checks, and fail-closed
-# apply route checks (EU_ALLOW_UNISOLATED=1 logged override).
+# Community tree refreshed 2026-11-30 from eu-ec-detect-community main
+# after the merge of PR #13 (commit
+# fd97d2202b93cfecf66626a8ebbf0154803053aa): read-only behavioral
+# baseline and anomaly scorer (scripts/eu_behavior.py) and tests.
 # The companion repository's GitHub Actions workflow and dependabot config are
 # not vendored; this installer's CI lives in .github/workflows/.
-# Wazuh tree refreshed 2026-11-22 from eu-wazuh-detections main (merge of
-# PR #9): full tree except .github/workflows and dependabot config.
+# Wazuh tree refreshed 2026-11-30 from eu-wazuh-detections main (merge of
+# PR #11, commit 66329fbc36f83044cb492b9b07239edc4b038a1c): behavioral
+# rules 100030-100046 (rules/eu_behavioral_rules.xml), Sigma ports, and
+# tests. Full tree except .github/workflows and dependabot config.
 
 community_tree=eu-ec-detect-community
-community_origin=https://github.com/bravo1alpha95-dev/eu-ec-detect-community
-community_commit=26ffeda312f123841fdf78c3161a064d2d132b76
+community_origin=https://github.com/EmpowerU-LLC/eu-ec-detect-community
+community_commit=fd97d2202b93cfecf66626a8ebbf0154803053aa
 community_branch=main
 wazuh_tree=eu-wazuh-detections
-wazuh_origin=https://github.com/bravo1alpha95-dev/eu-wazuh-detections
-wazuh_commit=8a9433635421e9cf693ed11108a0b4495c52fc26
+wazuh_origin=https://github.com/EmpowerU-LLC/eu-wazuh-detections
+wazuh_commit=66329fbc36f83044cb492b9b07239edc4b038a1c
 wazuh_branch=main
-snapshotted_at=2026-11-29
+snapshotted_at=2026-11-30
 # The 192.0.2.0/24 addresses in vendored examples are RFC 5737 placeholders.

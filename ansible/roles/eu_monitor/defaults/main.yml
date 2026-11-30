@@ -3,6 +3,11 @@
 # eu_monitor_confirm=true AND an authorized ROE file.
 eu_monitor_confirm: false
 
+# Operator hostname gate (same rule as EU_OPS_HOST in install.sh and the toolkit's apply):
+# before a real apply, the target's `hostname -s` must exactly (case-sensitively) equal this
+# value. Empty, invalid or mismatched fails closed. Set it per host in your inventory.
+eu_monitor_ops_host: ""
+
 eu_monitor_prefix: /opt/eu-ec-detect
 eu_monitor_owner: "{{ ansible_user_id }}"
 eu_monitor_group: "{{ ansible_user_id }}"
@@ -18,3 +23,6 @@ eu_monitor_roe_path: "{{ playbook_dir }}/../vendor/eu-ec-detect-community/scope/
 eu_monitor_with_wazuh_rules: false
 eu_monitor_wazuh_rules_dir: /var/ossec/etc/rules
 eu_monitor_wazuh_decoders_dir: /var/ossec/etc/decoders
+# Group the Wazuh manager runs as. Rules and decoders are installed 0640 with this group so
+# wazuh-analysisd can read them (root:root 0640 would stop the manager from loading them).
+eu_monitor_wazuh_group: wazuh

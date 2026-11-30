@@ -1,0 +1,49 @@
+title: EmpowerU Windows - Office Application Spawns a Shell or Script Host
+id: 9447d688-b567-4a78-8be7-bb184ddcdf2e
+status: experimental
+description: |
+    Sigma-only rule (no Wazuh twin in this pack: wazuh-logtest cannot set the Windows
+    EventChannel location, and Wazuh's default 0800-sysmon_id_1.xml already covers
+    several Office child-process chains). Word, Excel, PowerPoint, Outlook, or
+    Publisher started cmd, PowerShell, a script host, mshta, or rundll32/regsvr32,
+    which is typical of malicious macros and document exploits.
+references:
+    - https://github.com/EmpowerU-LLC/eu-wazuh-detections/blob/main/rules/eu_behavioral_rules.xml
+    - https://github.com/EmpowerU-LLC/eu-wazuh-detections/blob/main/docs/BEHAVIORAL-DETECTION.md
+    - https://attack.mitre.org/techniques/T1566/001/
+    - https://attack.mitre.org/techniques/T1204/002/
+author: EmpowerU LLC
+date: 2026-11-30
+tags:
+    - attack.execution
+    - attack.t1204.002
+    - attack.initial-access
+    - attack.t1566.001
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection_parent:
+        ParentImage|endswith:
+            - '\WINWORD.EXE'
+            - '\EXCEL.EXE'
+            - '\POWERPNT.EXE'
+            - '\OUTLOOK.EXE'
+            - '\MSPUB.EXE'
+            - '\ONENOTE.EXE'
+    selection_child:
+        Image|endswith:
+            - '\cmd.exe'
+            - '\powershell.exe'
+            - '\pwsh.exe'
+            - '\wscript.exe'
+            - '\cscript.exe'
+            - '\mshta.exe'
+            - '\rundll32.exe'
+            - '\regsvr32.exe'
+            - '\bitsadmin.exe'
+            - '\certutil.exe'
+    condition: all of selection_*
+falsepositives:
+    - Add-ins or line-of-business macros that shell out (document and exclude them)
+level: high

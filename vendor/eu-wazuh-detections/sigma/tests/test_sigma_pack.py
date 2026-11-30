@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Structural checks for the EmpowerU Sigma pack (stdlib + PyYAML only).
 
-Checks every Wazuh rule in rules/eu_ec_detect_rules.xml has exactly one Sigma
-port, every Sigma file has the required metadata and a unique UUID, and the
-README mapping table lists each port.
+Checks every Wazuh rule in rules/*.xml has exactly one Sigma port (except the
+scorer-finding rules listed in NO_SIGMA_PORT), every Sigma file has the
+required metadata and a unique UUID, the README mapping table lists each port,
+and the behavioral rules match (and do not match) the synthetic events in
+tests/behavioral_events.json.
 """
 import pathlib
 import re
 import sys
+import json
 import uuid
 import xml.etree.ElementTree as ET
 
@@ -21,10 +24,74 @@ REQUIRED = ("title", "id", "status", "description", "references", "author",
 LEVELS = {"informational", "low", "medium", "high", "critical"}
 
 
+# Wazuh rules that consume eu_behavior.py JSON findings. That JSON is an
+# EmpowerU format, not a Sigma log source, so these have no Sigma port. The
+# README must say so for each ID.
+NO_SIGMA_PORT = {str(i) for i in range(100040, 100047)}
+
+
 def wazuh_ids():
-    text = (REPO / "rules" / "eu_ec_detect_rules.xml").read_text(encoding="utf-8")
-    root = ET.fromstring("<root>" + re.sub(r"<\?xml[^>]*\?>", "", text) + "</root>")
-    return sorted(r.get("id") for r in root.iter("rule"))
+    ids = []
+    for path in sorted((REPO / "rules").glob("*.xml")):
+        text = path.read_text(encoding="utf-8")
+        root = ET.fromstring("<root>" + re.sub(r"<\?xml[^>]*\?>", "", text) + "</root>")
+        ids.extend(r.get("id") for r in root.iter("rule"))
+    return sorted(ids)
+
+
+def field_matches(event, key, vals):
+    """Evaluate one Sigma detection item (field|modifier...) on a flat event."""
+    field, *mods = key.split("|")
+    value = event.get(field)
+    if value is None:
+        return False
+    vals = vals if isinstance(vals, list) else [vals]
+    want_all = "all" in mods
+    mods = [m for m in mods if m != "all"]
+    if not mods:
+        test = lambda v: value == v
+    elif mods == ["contains"]:
+        test = lambda v: v in value
+    elif mods == ["startswith"]:
+        test = lambda v: value.startswith(v)
+    elif mods == ["endswith"]:
+        test = lambda v: value.endswith(v)
+    elif mods == ["re"]:
+        test = lambda v: re.search(v, value) is not None
+    else:
+        raise ValueError(f"unsupported modifiers {mods}")
+    results = [test(v) for v in vals]
+    return all(results) if want_all else any(results)
+
+
+def selection_matches(event, sel):
+    return all(field_matches(event, k, v) for k, v in sel.items())
+
+
+def rule_matches(rule, event):
+    det = rule["detection"]
+    cond = det["condition"].strip()
+    sels = {k: v for k, v in det.items() if k != "condition"}
+    if cond in sels:
+        return selection_matches(event, sels[cond])
+    m = re.fullmatch(r"(1|all) of (\w+)\*", cond)
+    if m:
+        names = [n for n in sels if n.startswith(m.group(2))]
+        hits = [selection_matches(event, sels[n]) for n in names]
+        return any(hits) if m.group(1) == "1" else all(hits)
+    raise ValueError(f"unsupported condition {cond!r}")
+
+
+def check_behavioral_events(errors):
+    cases = json.loads((SIGMA / "tests" / "behavioral_events.json").read_text(encoding="utf-8"))
+    for case in cases:
+        rule = yaml.safe_load((RULES / case["rule"]).read_text(encoding="utf-8"))
+        for event in case.get("match", []):
+            if not rule_matches(rule, event):
+                errors.append(f"{case['rule']}: should match {event}")
+        for event in case.get("no_match", []):
+            if rule_matches(rule, event):
+                errors.append(f"{case['rule']}: should NOT match {event}")
 
 
 # Synthetic samples (tests/samples/) that each message-based rule must match.
@@ -116,6 +183,12 @@ def main():
     readme = (SIGMA / "README.md").read_text(encoding="utf-8")
     for wid in wazuh_ids():
         got = ports.get(wid, [])
+        if wid in NO_SIGMA_PORT:
+            if got:
+                errors.append(f"Wazuh rule {wid} is listed as having no Sigma port but has {got}")
+            elif not re.search(rf"^\|\s*{wid}\s*\|.*no Sigma port", readme, re.M):
+                errors.append(f"README must list {wid} as 'no Sigma port'")
+            continue
         if len(got) != 1:
             errors.append(f"Wazuh rule {wid}: expected 1 Sigma port, found {got}")
         else:
@@ -127,6 +200,7 @@ def main():
         errors.append(f"Sigma ports for unknown Wazuh IDs: {sorted(extra)}")
 
     check_samples(errors)
+    check_behavioral_events(errors)
 
     if errors:
         print("\n".join("FAIL: " + e for e in errors))

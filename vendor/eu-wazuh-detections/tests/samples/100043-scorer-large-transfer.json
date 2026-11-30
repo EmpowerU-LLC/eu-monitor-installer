@@ -1,0 +1,1 @@
+{"eu_behavior":{"schema":"eu-behavior/1","kind":"large_transfer","host":"web01","severity":"high","score":9.1,"subject":"proc:rclone","target":"dest:aa11bb22cc33dd44:443/tcp","method":"see docs","observed_at":"2026-11-30T07:00:00Z"}}

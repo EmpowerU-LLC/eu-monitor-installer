@@ -1,0 +1,259 @@
+<!--
+  EmpowerU LLC — eu-wazuh-detections: behavioral rules (first slice)
+  Custom rule IDs: 100030-100046.
+
+  These rules look for behavior (who started what, from where, how many
+  files changed in a short window) instead of a known malware fingerprint.
+  They are heuristics. They do not prove compromise and they will produce
+  false positives until you tune them to your own baseline. Nothing here is
+  a claim about detection rates; none have been measured.
+
+  Data sources and how each group was verified:
+
+  100030-100033  auditd EXECVE records (Linux). Needs auditd rules on the
+                 agent; see examples/audit-behavioral.rules. Fired as leaf
+                 alerts in wazuh-logtest (tests/logtest/expected.tsv).
+                 auditd does not record the parent's name, so "web server
+                 spawned a shell" is approximated by the web server account
+                 (euid filter on the audit rule) running a shell.
+  100034-100039  File integrity monitoring (syscheck, parents 550/553/554).
+                 wazuh-logtest does not invoke the FIM plugin decoder, so
+                 logtest only confirms that these load. See
+                 docs/BEHAVIORAL-DETECTION.md for live-test status.
+  100040-100046  JSON findings written by eu_behavior.py in
+                 eu-ec-detect-community (baseline and anomaly scorer:
+                 rarity, z-score, beacon interval regularity). Decoded by
+                 Wazuh's built-in json decoder. Fired in wazuh-logtest.
+
+  Windows Sysmon process-creation chains (Office or IIS spawning a shell)
+  are in sigma/ only. wazuh-logtest cannot set the EventChannel location,
+  so a Wazuh rule for them could not be fired here, and Wazuh's default
+  0800-sysmon_id_1.xml already covers several Office child-process chains.
+
+  Licensed under the Apache License, Version 2.0.
+-->
+<group name="local,empoweru,eu-behavior,">
+
+  <!-- ===== Process lineage and command lines (auditd) ===== -->
+
+  <!-- Executable names are matched in the raw exe="..." value, not the
+       decoded audit.exe field: on 4.12.0 and older, the auditd decoder cuts
+       audit.exe at the first "-" (/usr/sbin/php-fpm8.3 became /usr/sbin/php),
+       which made php-fpm look like the php interpreter.
+
+       The web server account ran a shell or interpreter. Requires an audit
+       rule keyed eu_websrv_exec that filters on that account's euid (see
+       examples/audit-behavioral.rules). Common on web shells and RCE. -->
+  <rule id="100030" level="12">
+    <if_sid>80700</if_sid>
+    <field name="audit.key" type="pcre2">^eu_websrv_exec$</field>
+    <regex type="pcre2">\sexe="[^"]*/(?:(?:ba|da|z|k|c|tc)?sh|python[0-9.]*|perl|ruby|php[0-9.]*|node|nc|ncat|socat|busybox)"</regex>
+    <description>eu-behavior: web server account started a shell or interpreter ($(audit.exe))</description>
+    <mitre>
+      <id>T1505.003</id>
+      <id>T1059.004</id>
+    </mitre>
+    <group>eu_behavior_lineage,</group>
+  </rule>
+
+  <!-- A script interpreter ran a script stored in a world-writable temp
+       directory. Covers interpreters and paths that default 92601 (python
+       in /tmp) does not. Listed under 92600/92601 too so it can still be
+       reached when those defaults match first. Only argument a1 and a2 are
+       checked: "python3 /tmp/x.py" and "bash -x /tmp/x.sh". -->
+  <rule id="100031" level="10">
+    <if_sid>80700,80792,92600,92601</if_sid>
+    <regex type="pcre2">\sexe="[^"]*/(?:(?:ba|da|z|k)?sh|python[0-9.]*|perl|ruby|php[0-9.]*|node|lua[0-9.]*)".*\sa[12]="/(?:tmp|var/tmp|dev/shm)/</regex>
+    <description>eu-behavior: interpreter ran a script from a temp directory ($(audit.exe))</description>
+    <mitre>
+      <id>T1059</id>
+    </mitre>
+    <group>eu_behavior_lineage,</group>
+  </rule>
+
+  <!-- A program whose executable lives in a temp directory was started.
+       Dropped payloads commonly run from /tmp, /var/tmp, or /dev/shm. -->
+  <rule id="100032" level="10">
+    <if_sid>80700,80792,92600</if_sid>
+    <field name="audit.exe" type="pcre2">^/(tmp|var/tmp|dev/shm)/</field>
+    <description>eu-behavior: program executed from a temp directory ($(audit.exe))</description>
+    <mitre>
+      <id>T1059</id>
+    </mitre>
+    <group>eu_behavior_lineage,</group>
+  </rule>
+
+  <!-- "sh -c '<cmd>'" where cmd downloads content (curl, wget) and pipes
+       it to a shell, or base64-decodes into a shell. auditd hex-encodes
+       any argument that contains a space, and Wazuh's auditd decoder does
+       not extract a hex-encoded a2, so this matches the full log: the
+       quoted form, and the hex form with byte-aligned patterns
+       (6375726C20 = "curl ", 77676574 = "wget", 7C = "|", 7368 = "sh",
+       626173653634 = "base64"). -->
+  <rule id="100033" level="12">
+    <if_sid>80700,80792,92600</if_sid>
+    <field name="audit.execve.a1" type="pcre2">^-c$</field>
+    <regex type="pcre2">\sa2=(?:(?:[0-9A-F]{2})*?(?:6375726C|77676574)20(?:[0-9A-F]{2})*?7C(?:20)*(?:7375646F20(?:20)*)?(?:6261|6461|7A)?7368(?=20|\s|$)|(?:[0-9A-F]{2})*?626173653634(?:20)+(?:2D64|2D2D6465636F6465)(?:[0-9A-F]{2})*?7C(?:20)*(?:6261|6461|7A)?7368(?=20|\s|$)|"[^"]*(?:curl|wget)[^"|]*\|(?:ba|da|z)?sh")</regex>
+    <description>eu-behavior: shell command downloads or decodes content and pipes it to a shell</description>
+    <mitre>
+      <id>T1059.004</id>
+      <id>T1105</id>
+    </mitre>
+    <group>eu_behavior_cmdline,</group>
+  </rule>
+
+  <!-- ===== Abnormal file activity (FIM) ===== -->
+
+  <!-- New file whose name matches common ransom-note naming. Filenames are
+       a weak, renamable signal; the burst rules below do not depend on
+       names. Needs FIM on the directories you care about (for example
+       /home, /srv, shares), ideally realtime. -->
+  <rule id="100034" level="12">
+    <if_sid>554</if_sid>
+    <regex type="pcre2">(?i)File '[^']*/[^/']*(readme[-_ ]?(to|for)?[-_ ]?decrypt|how[-_ ]?to[-_ ]?(decrypt|recover|restore)|decrypt[-_ ]?(instructions|files)|restore[-_ ]?(my|your)?[-_ ]?files|recovery[-_ ]?instructions|_readme|ransom)[^/']*\.(txt|html?|hta|rtf)' added</regex>
+    <description>eu-behavior: file created with a ransom-note style name</description>
+    <mitre>
+      <id>T1486</id>
+    </mitre>
+    <group>eu_behavior_ransomware,</group>
+  </rule>
+
+  <!-- Bursts of file changes on one agent. Encryption in place shows up as
+       many 550 (modified) events; encrypt-to-new-file and rename show up as
+       many 553 (deleted) plus 554 (added). Thresholds are starting points:
+       50 events in 60 s. Backups, package upgrades, and builds also do this.
+       FIM must be realtime or whodata for bursts to arrive close together;
+       scheduled scans batch changes and can make a burst look larger. -->
+  <rule id="100035" level="12" frequency="50" timeframe="60">
+    <if_matched_sid>550</if_matched_sid>
+    <same_location />
+    <description>eu-behavior: burst of file modifications on one agent (possible mass encryption)</description>
+    <mitre>
+      <id>T1486</id>
+    </mitre>
+    <group>eu_behavior_ransomware,eu_behavior_file_burst,</group>
+  </rule>
+
+  <rule id="100036" level="12" frequency="50" timeframe="60">
+    <if_matched_sid>553</if_matched_sid>
+    <same_location />
+    <description>eu-behavior: burst of file deletions on one agent (possible mass encryption, rename, or wiping)</description>
+    <mitre>
+      <id>T1486</id>
+      <id>T1485</id>
+    </mitre>
+    <group>eu_behavior_ransomware,eu_behavior_file_burst,</group>
+  </rule>
+
+  <rule id="100037" level="10" frequency="50" timeframe="60">
+    <if_matched_sid>554</if_matched_sid>
+    <same_location />
+    <description>eu-behavior: burst of new files on one agent (possible encrypted copies or ransom notes)</description>
+    <mitre>
+      <id>T1486</id>
+    </mitre>
+    <group>eu_behavior_ransomware,eu_behavior_file_burst,</group>
+  </rule>
+
+  <!-- Identity, scheduler, loader, and service files modified. Extends
+       100020/100021 (binaries, sshd, sudoers). -->
+  <rule id="100038" level="12">
+    <if_sid>550</if_sid>
+    <match type="pcre2">File '(/etc/(passwd|shadow|group|gshadow|crontab|ld\.so\.preload|rc\.local|pam\.d/[^']+|cron\.(d|hourly|daily|weekly|monthly)/[^']+|systemd/system/[^']+|profile|profile\.d/[^']+|bash\.bashrc)|/root/\.ssh/authorized_keys|/home/[^/']+/\.ssh/authorized_keys|/var/spool/cron/[^']+)'</match>
+    <description>eu-behavior: identity, scheduler, loader, or service file modified (file integrity)</description>
+    <mitre>
+      <id>T1098</id>
+      <id>T1543.002</id>
+      <id>T1053.003</id>
+    </mitre>
+    <group>eu_behavior_critical_file,</group>
+  </rule>
+
+  <!-- New file in a persistence location. -->
+  <rule id="100039" level="12">
+    <if_sid>554</if_sid>
+    <match type="pcre2">File '(/etc/(ld\.so\.preload|rc\.local|cron\.(d|hourly|daily|weekly|monthly)/[^']+|systemd/system/[^']+|profile\.d/[^']+|pam\.d/[^']+)|/root/\.ssh/authorized_keys|/home/[^/']+/\.ssh/authorized_keys|/var/spool/cron/[^']+)' added</match>
+    <description>eu-behavior: new file in a persistence location (file integrity)</description>
+    <mitre>
+      <id>T1543.002</id>
+      <id>T1053.003</id>
+      <id>T1098.004</id>
+    </mitre>
+    <group>eu_behavior_critical_file,</group>
+  </rule>
+
+  <!-- ===== Findings from the baseline and anomaly scorer ===== -->
+  <!-- eu_behavior.py (eu-ec-detect-community) writes one JSON object per
+       finding with EU_BEHAVIOR_WAZUH_JSONL; ship that file with a
+       <localfile> of log_format json. Every finding is a deviation from a
+       baseline that the scorer learned on that host, not a verdict. -->
+
+  <rule id="100040" level="3">
+    <decoded_as>json</decoded_as>
+    <field name="eu_behavior.schema" type="pcre2">^eu-behavior/1$</field>
+    <description>eu-behavior: scorer finding $(eu_behavior.kind) on $(eu_behavior.host)</description>
+    <group>eu_behavior_scorer,</group>
+  </rule>
+
+  <rule id="100041" level="10">
+    <if_sid>100040</if_sid>
+    <field name="eu_behavior.kind" type="pcre2">^beacon$</field>
+    <description>eu-behavior: regular-interval outbound connections (possible C2 beaconing): $(eu_behavior.subject) -> $(eu_behavior.target)</description>
+    <mitre>
+      <id>T1071</id>
+      <id>T1573</id>
+    </mitre>
+    <group>eu_behavior_scorer,eu_behavior_network,</group>
+  </rule>
+
+  <rule id="100042" level="8">
+    <if_sid>100040</if_sid>
+    <field name="eu_behavior.kind" type="pcre2">^(rare_destination|unexpected_port)$</field>
+    <description>eu-behavior: outbound connection not seen in the baseline: $(eu_behavior.subject) -> $(eu_behavior.target)</description>
+    <mitre>
+      <id>T1071</id>
+    </mitre>
+    <group>eu_behavior_scorer,eu_behavior_network,</group>
+  </rule>
+
+  <rule id="100043" level="10">
+    <if_sid>100040</if_sid>
+    <field name="eu_behavior.kind" type="pcre2">^(large_transfer|connection_volume)$</field>
+    <description>eu-behavior: outbound volume far above baseline: $(eu_behavior.subject)</description>
+    <mitre>
+      <id>T1048</id>
+    </mitre>
+    <group>eu_behavior_scorer,eu_behavior_network,</group>
+  </rule>
+
+  <rule id="100044" level="10">
+    <if_sid>100040</if_sid>
+    <field name="eu_behavior.kind" type="pcre2">^(rare_lineage|suspicious_lineage)$</field>
+    <description>eu-behavior: unusual process lineage: $(eu_behavior.subject)</description>
+    <mitre>
+      <id>T1059</id>
+    </mitre>
+    <group>eu_behavior_scorer,eu_behavior_lineage,</group>
+  </rule>
+
+  <rule id="100045" level="12">
+    <if_sid>100040</if_sid>
+    <field name="eu_behavior.kind" type="pcre2">^(file_change_burst|ransom_note_name)$</field>
+    <description>eu-behavior: file-change burst or ransom-note names in $(eu_behavior.subject)</description>
+    <mitre>
+      <id>T1486</id>
+    </mitre>
+    <group>eu_behavior_scorer,eu_behavior_ransomware,</group>
+  </rule>
+
+  <rule id="100046" level="8">
+    <if_sid>100040</if_sid>
+    <field name="eu_behavior.kind" type="pcre2">^new_listener$</field>
+    <description>eu-behavior: listening socket not in the baseline: $(eu_behavior.subject)</description>
+    <mitre>
+      <id>T1571</id>
+    </mitre>
+    <group>eu_behavior_scorer,eu_behavior_network,</group>
+  </rule>
+
+</group>

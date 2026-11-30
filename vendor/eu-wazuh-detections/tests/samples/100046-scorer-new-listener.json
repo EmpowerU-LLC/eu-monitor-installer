@@ -1,0 +1,1 @@
+{"eu_behavior":{"schema":"eu-behavior/1","kind":"new_listener","host":"web01","severity":"medium","score":4.2,"subject":"tcp:0.0.0.0:4444","target":"-","method":"see docs","observed_at":"2026-11-30T07:00:00Z"}}

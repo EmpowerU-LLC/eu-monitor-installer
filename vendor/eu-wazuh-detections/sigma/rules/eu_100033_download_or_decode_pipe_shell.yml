@@ -1,0 +1,31 @@
+title: EmpowerU 100033 - Download or Base64 Decode Piped to a Shell
+id: a5408c46-36fe-493e-8d76-a43be0c920bc
+status: experimental
+description: |
+    Port of Wazuh rule 100033. A command line downloads content with curl or wget, or
+    decodes base64, and pipes the result into a shell. Wazuh matches the auditd
+    "sh -c" argument (including the hex-encoded form); this port matches the command
+    line as your telemetry reports it.
+references:
+    - https://github.com/EmpowerU-LLC/eu-wazuh-detections/blob/main/rules/eu_behavioral_rules.xml
+    - https://github.com/EmpowerU-LLC/eu-wazuh-detections/blob/main/docs/BEHAVIORAL-DETECTION.md
+    - https://attack.mitre.org/techniques/T1105/
+author: EmpowerU LLC
+date: 2026-11-30
+tags:
+    - attack.execution
+    - attack.t1059.004
+    - attack.command-and-control
+    - attack.t1105
+logsource:
+    category: process_creation
+    product: linux
+detection:
+    selection_download:
+        CommandLine|re: '(curl|wget)\s[^|]*\|\s*(sudo\s+)?(ba|da|z)?sh(\s|$)'
+    selection_decode:
+        CommandLine|re: 'base64\s+(-d|--decode)[^|]*\|\s*(ba|da|z)?sh(\s|$)'
+    condition: 1 of selection_*
+falsepositives:
+    - Vendor install one-liners run by administrators (verify the source URL)
+level: high
