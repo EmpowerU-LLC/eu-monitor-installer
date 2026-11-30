@@ -32,12 +32,36 @@ umask 077
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_LAB="$(cd "$HERE/.." && pwd)"
+
+# ---------- Input validation (fail closed before any file or container is touched) ----------
+# Values end up in credentials.env (read by docker compose as --env-file), in compose
+# interpolation, and in a curl -K config line, so refuse anything that could change meaning.
+eu_input_fail() { echo "ERROR: $*" >&2; exit 2; }
+# eu_bad_value VALUE: empty, control characters, or one of $ ` " ' \ #
+eu_bad_value() { [[ -z "$1" || "$1" =~ [[:cntrl:]] || "$1" == *[\$\`\"\'\\#]* ]]; }
+# eu_check_path NAME VALUE: also no ".." component and no leading "-".
+eu_check_path() {
+  if eu_bad_value "$2" || [[ "/$2/" == */../* || "$2" == -* ]]; then
+    eu_input_fail "$1 must be a non-empty path without '..', a leading '-', control characters, or \$ \` \" ' \\ #"
+  fi
+}
+[[ -z "${EU_LAB_DIR+x}" ]] || eu_check_path EU_LAB_DIR "$EU_LAB_DIR"
+[[ -z "${EU_LAB_GEN_DIR+x}" ]] || eu_check_path EU_LAB_GEN_DIR "$EU_LAB_GEN_DIR"
 EU_LAB_DIR="$(cd "${EU_LAB_DIR:-$REPO_LAB}" && pwd)"
 EU_LAB_PROJECT="${EU_LAB_PROJECT:-wazuh-lab}"
 EU_LAB_GEN_DIR="${EU_LAB_GEN_DIR:-$EU_LAB_DIR/dashboard/.generated}"
 EU_LAB_INDEXER_BIND="${EU_LAB_INDEXER_BIND:-0.0.0.0}"
 EU_LAB_DASHBOARD_BIND="${EU_LAB_DASHBOARD_BIND:-127.0.0.1}"
 CONFIRM="${CONFIRM:-no}"
+eu_check_path EU_LAB_DIR "$EU_LAB_DIR"
+eu_check_path EU_LAB_GEN_DIR "$EU_LAB_GEN_DIR"
+[[ "$EU_LAB_PROJECT" =~ ^[a-z0-9][a-z0-9_-]{0,62}$ ]] ||
+  eu_input_fail "EU_LAB_PROJECT must be 1-63 lowercase letters, digits, _ or - (Docker Compose project name)"
+for eu_bind in EU_LAB_INDEXER_BIND EU_LAB_DASHBOARD_BIND; do
+  [[ "${!eu_bind}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ || "${!eu_bind}" =~ ^[0-9A-Fa-f:]{2,39}$ ]] ||
+    eu_input_fail "$eu_bind must be an IPv4 or IPv6 address literal"
+done
+unset eu_bind
 OVERLAY="$REPO_LAB/docker-compose.dashboard.yml"
 CONFIG_DIR="$HERE/config"
 NDJSON="$REPO_LAB/../dashboards/eu-ec-detect-starter.ndjson"
@@ -66,8 +90,27 @@ compose() {
     -f "$EU_LAB_DIR/docker-compose.yml" -f "$OVERLAY" --env-file "$CREDS" "$@"
 }
 
-# Read one key from credentials.env without sourcing (no eval of file content).
-cred() { sed -n "s/^$1=//p" "$CREDS" | head -n1; }
+# creds_ok: credentials.env must be a regular file (not a symlink) owned by this user and
+# not group- or world-writable before it is reused or read.
+creds_ok() {
+  local m
+  [[ -f "$CREDS" && ! -L "$CREDS" && -O "$CREDS" ]] || return 1
+  m="$(stat -c %a "$CREDS" 2>/dev/null || stat -f %Lp "$CREDS")" || return 1
+  [[ "$m" =~ ^[0-7]{3,4}$ ]] && (( (8#$m & 8#022) == 0 ))
+}
+
+# Read one key from credentials.env without sourcing (no eval of file content): exact key
+# match (no regex built from the key), first entry wins, and the value must be safe to put
+# in the curl -K config line and compose interpolation.
+cred() {
+  local v
+  creds_ok || die "$CREDS must be a regular file owned by $(id -un), not a symlink, and not group- or world-writable"
+  v="$(EU_KV_K="$1=" awk 'index($0, ENVIRON["EU_KV_K"]) == 1 { print substr($0, length(ENVIRON["EU_KV_K"]) + 1); exit }' "$CREDS")"
+  if eu_bad_value "$v" || [[ "$v" == *[[:space:]]* ]]; then
+    die "credential $1 in $CREDS is missing or contains unsupported characters"
+  fi
+  printf '%s\n' "$v"
+}
 
 # curl with basic auth supplied on stdin via -K, so the password is never in argv.
 # Bounded so a hung indexer/dashboard cannot stall wait_for past its deadline
@@ -126,6 +169,7 @@ make_cert() { # name CN SAN-list(ext string or empty) usage(server|client|both)
 do_generate() {
   command -v openssl >/dev/null || die "openssl is required"
   command -v python3 >/dev/null || die "python3 is required"
+  [[ ! -L "$EU_LAB_GEN_DIR" && ! -L "$CERTS" ]] || die "$EU_LAB_GEN_DIR and its certs/ must not be symlinks"
   mkdir -p "$CERTS"
   chmod 700 "$EU_LAB_GEN_DIR" "$CERTS"
   local km; km="$(key_mode)"
@@ -149,7 +193,8 @@ do_generate() {
   chmod "$km" "$CERTS"/*-key.pem
   chmod 600 "$CERTS/root-ca-key.pem"
 
-  if [[ -f "$CREDS" ]]; then
+  if [[ -e "$CREDS" || -L "$CREDS" ]]; then
+    creds_ok || die "refusing to reuse $CREDS: it must be a regular file owned by $(id -un), not a symlink, and not group- or world-writable"
     echo "Credentials already exist in $CREDS (reusing)."
   else
     echo "Generating random passwords into $CREDS (mode 600; not printed) ..."

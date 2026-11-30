@@ -1,0 +1,25 @@
+title: EmpowerU Base - File Deletions (any path)
+id: a6c319c5-6884-4511-abeb-bca3a447fbec
+name: eu_base_file_deleted
+status: experimental
+description: |
+    Base event for correlation rule 100036. Any file deletion event on Linux.
+    Scope it to the directories you monitor (for example /home, /srv, shares).
+references:
+    - https://github.com/EmpowerU-LLC/eu-wazuh-detections/blob/main/rules/eu_behavioral_rules.xml
+    - https://github.com/EmpowerU-LLC/eu-wazuh-detections/blob/main/docs/BEHAVIORAL-DETECTION.md
+author: EmpowerU LLC
+date: 2026-11-30
+tags:
+    - attack.impact
+    - attack.t1486
+logsource:
+    category: file_delete
+    product: linux
+detection:
+    selection:
+        TargetFilename|startswith: '/'
+    condition: selection
+falsepositives:
+    - Normal file activity (this rule only feeds the correlation)
+level: informational

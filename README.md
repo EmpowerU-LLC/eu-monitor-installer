@@ -54,14 +54,14 @@ For a real apply, set `eu_monitor_ops_host` for each host in the inventory to th
 
 | Item | Default destination | Notes |
 |---|---|---|
-| Community scripts, tests, docs, ROE template | `/opt/eu-ec-detect` | Includes the read-only `hardening-audit.sh` |
+| Community scripts, tests, docs, ROE template | `/opt/eu-ec-detect` | Includes the read-only `hardening-audit.sh` and `eu_behavior.py` |
 | `reports/` | `$prefix/reports` | Mode 0700 |
 | Example systemd timer/service | `$prefix/systemd` | Copied only; **not** enabled |
-| Wazuh rules (if requested) | `/var/ossec/etc/rules` | Optional decoder is copied only if that directory already exists |
+| Wazuh rules (if requested) | `/var/ossec/etc/rules` | Installs `eu_ec_detect_rules.xml` and `eu_behavioral_rules.xml` (rule IDs 100030–100046). Optional decoder is copied only if that directory already exists |
 
 Existing `scope/roe.md` and `scope/inventory.md` at the destination are not overwritten (idempotent with operator data).
 
-The vendored Wazuh rules pass `wazuh-logtest` on `wazuh/wazuh-manager` 4.8.2 through 4.14.10 in the companion [eu-wazuh-detections](https://github.com/bravo1alpha95-dev/eu-wazuh-detections) repository's CI (see [vendor/eu-wazuh-detections/docs/VERSION-MATRIX.md](vendor/eu-wazuh-detections/docs/VERSION-MATRIX.md)). File-integrity rules 100020 and 100021 cannot fire through logtest; they were verified on a live 4.14.10 lab only. Re-validate on your manager before any reload.
+The vendored Wazuh rules pass `wazuh-logtest` on `wazuh/wazuh-manager` 4.8.2 through 4.14.10 in the companion [eu-wazuh-detections](https://github.com/bravo1alpha95-dev/eu-wazuh-detections) repository's CI (see [vendor/eu-wazuh-detections/docs/VERSION-MATRIX.md](vendor/eu-wazuh-detections/docs/VERSION-MATRIX.md)). File-integrity rules 100020, 100021, and 100034–100039 cannot fire through logtest; they were verified on a live 4.14.10 lab only. Re-validate on your manager before any reload.
 
 ## Docker
 

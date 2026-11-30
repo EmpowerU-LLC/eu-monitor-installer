@@ -199,12 +199,15 @@
           - not (eu_monitor_rules_dir_stat.stat.woth | default(false))
         fail_msg: "{{ eu_monitor_wazuh_rules_dir }} must be a real directory that is not world-writable"
 
-    - name: Install the custom rules file
+    - name: Install the custom rules files
       ansible.builtin.copy:
-        src: "{{ eu_monitor_wazuh_src }}/rules/eu_ec_detect_rules.xml"
-        dest: "{{ eu_monitor_wazuh_rules_dir }}/eu_ec_detect_rules.xml"
+        src: "{{ eu_monitor_wazuh_src }}/rules/{{ item }}"
+        dest: "{{ eu_monitor_wazuh_rules_dir }}/{{ item }}"
         group: "{{ eu_monitor_wazuh_group }}"
         mode: "0640"
+      loop:
+        - eu_ec_detect_rules.xml
+        - eu_behavioral_rules.xml
 
     - name: Check whether the optional decoders directory already exists
       ansible.builtin.stat:
@@ -225,4 +228,5 @@
       - "Installed (or would install) the community toolkit at {{ eu_monitor_prefix }}."
       - "Wazuh packages, manager restarts, and systemd timers were not changed."
       - "After install, scripts/hardening-audit.sh is a read-only CIS-style audit; it ignores CONFIRM and never mutates the host."
-      - "Validate Wazuh rules with wazuh-logtest before any manager reload; they pass wazuh-logtest on Wazuh 4.8.2-4.14.10 (FIM rules: live 4.14.10 lab only)."
+      - "Validate Wazuh rules with wazuh-logtest before any manager reload."
+      - "They pass wazuh-logtest on Wazuh 4.8.2-4.14.10 (FIM rules 100020, 100021, and 100034-100039: live 4.14.10 lab only)."

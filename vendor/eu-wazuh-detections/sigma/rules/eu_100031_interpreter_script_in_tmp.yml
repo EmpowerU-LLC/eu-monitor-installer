@@ -1,0 +1,41 @@
+title: EmpowerU 100031 - Interpreter Runs a Script From a Temp Directory
+id: b4dba6c4-bfbe-4d45-a3d5-f61da59f5c32
+status: experimental
+description: |
+    Port of Wazuh rule 100031. A shell or script interpreter ran a script stored in
+    /tmp, /var/tmp, or /dev/shm. The Wazuh rule checks execve arguments a1 and a2;
+    this port checks the full command line, so it is broader.
+references:
+    - https://github.com/EmpowerU-LLC/eu-wazuh-detections/blob/main/rules/eu_behavioral_rules.xml
+    - https://github.com/EmpowerU-LLC/eu-wazuh-detections/blob/main/docs/BEHAVIORAL-DETECTION.md
+    - https://attack.mitre.org/techniques/T1059/
+author: EmpowerU LLC
+date: 2026-11-30
+tags:
+    - attack.execution
+    - attack.t1059
+logsource:
+    category: process_creation
+    product: linux
+detection:
+    selection_image:
+        Image|endswith:
+            - '/sh'
+            - '/bash'
+            - '/dash'
+            - '/zsh'
+            - '/python'
+            - '/python3'
+            - '/perl'
+            - '/ruby'
+            - '/php'
+            - '/node'
+    selection_path:
+        CommandLine|contains:
+            - ' /tmp/'
+            - ' /var/tmp/'
+            - ' /dev/shm/'
+    condition: all of selection_*
+falsepositives:
+    - Installers and build tools that unpack and run scripts in /tmp
+level: medium

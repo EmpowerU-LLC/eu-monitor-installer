@@ -1,0 +1,28 @@
+title: EmpowerU 100032 - Program Executed From a Temp Directory
+id: 0f363d17-4c87-4d48-ab5b-f32e199fac3f
+status: experimental
+description: |
+    Port of Wazuh rule 100032. The executable itself is located in /tmp, /var/tmp, or
+    /dev/shm. Dropped payloads commonly run from these world-writable locations.
+references:
+    - https://github.com/EmpowerU-LLC/eu-wazuh-detections/blob/main/rules/eu_behavioral_rules.xml
+    - https://github.com/EmpowerU-LLC/eu-wazuh-detections/blob/main/docs/BEHAVIORAL-DETECTION.md
+    - https://attack.mitre.org/techniques/T1059/
+author: EmpowerU LLC
+date: 2026-11-30
+tags:
+    - attack.execution
+    - attack.t1059
+logsource:
+    category: process_creation
+    product: linux
+detection:
+    selection:
+        Image|startswith:
+            - '/tmp/'
+            - '/var/tmp/'
+            - '/dev/shm/'
+    condition: selection
+falsepositives:
+    - Self-extracting installers and some CI runners
+level: medium

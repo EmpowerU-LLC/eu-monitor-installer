@@ -34,9 +34,26 @@ No version failed because of rule syntax or parent SIDs. The parents the pack re
 
 A negative control confirms the job can fail. With 100013's parent changed from 5715 to 5716 in a scratch copy, the 4.14.10 run reported `FAIL 100013-ssh-root-success.log -> 100018 (missing 100013)` and exited 1.
 
+## Results with the behavioral rules (2026-11-30)
+
+Local run on 2026-11-30 (America/New_York) with `rules/eu_ec_detect_rules.xml` and `rules/eu_behavioral_rules.xml` both loaded. "33/33" is the 14 original checks plus 19 behavioral ones: 100030-100033 (auditd, 7 positive and 4 negative samples) and 100040-100046 (scorer JSON, 7 positive and 1 negative sample).
+
+| Manager image | VERSION.json | Rules enabled | Result |
+|---|---|---|---|
+| `wazuh/wazuh-manager:4.14.10` | 4.14.10 rc2 `6e7835b` | 8522 | **33/33 pass** |
+| `wazuh/wazuh-manager:4.14.0` | 4.14.0 rc2 `3438573` | 7135 | **33/33 pass** |
+| `wazuh/wazuh-manager:4.13.1` | 4.13.1 rc1 `829cac5` | 7135 | **33/33 pass** |
+| `wazuh/wazuh-manager:4.12.0` | 4.12.0 rc1 `802b10f` | 7082 | **33/33 pass** |
+| `wazuh/wazuh-manager:4.10.1` | (no VERSION.json in image) | 7079 | **33/33 pass** |
+| `wazuh/wazuh-manager:4.8.2` | (no VERSION.json in image) | 6854 | **33/33 pass** |
+
+The first run failed on 4.12.0 and 4.8.2: negative sample `100030-neg-websrv-php.log` fired 100030 because those decoders cut `audit.exe` at the first `-` (`/usr/sbin/php-fpm8.3` decoded as `/usr/sbin/php`). 100030 and 100031 now match the raw `exe="..."` value instead, and the table above is the run after that fix.
+
+FIM rules 100034-100039 load on every image above (logtest cannot fire them). They were fired on a live 4.14.10 manager and agent on 2026-11-30; see [BEHAVIORAL-DETECTION.md](BEHAVIORAL-DETECTION.md#live-fim-test-2026-11-30).
+
 ## Not covered by the matrix
 
-- **FIM rules 100020 and 100021.** `wazuh-logtest` does not invoke the FIM plugin decoder, so these load but cannot fire here. They were verified on a live 4.14.10 manager and agent; see [SETUP-WAZUH-LAB.md](SETUP-WAZUH-LAB.md).
+- **FIM rules 100020, 100021, and 100034-100039.** `wazuh-logtest` does not invoke the FIM plugin decoder, so these load but cannot fire here. They were verified on a live 4.14.10 manager and agent; see [SETUP-WAZUH-LAB.md](SETUP-WAZUH-LAB.md).
 - **Wazuh 5.x**, and 4.x releases not listed above.
 - **The optional collector JSON decoder.** It is not exercised; the rules do not depend on it.
 

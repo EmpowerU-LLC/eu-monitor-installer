@@ -43,6 +43,8 @@ jobs:
         run: |
           for script in scripts/*.sh; do bash -n "$script"; done
           shellcheck -x scripts/*.sh
+          python3 -m py_compile scripts/eu_behavior.py
           python3 tests/test_regressions.py
           python3 tests/test_hardening_audit.py
           python3 tests/test_community_hygiene.py
+          python3 tests/test_behavior.py
