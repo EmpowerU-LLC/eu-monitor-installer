@@ -1,0 +1,26 @@
+title: EmpowerU 100034 - File Created With a Ransom-Note Style Name
+id: a14edebf-6b56-42ef-b046-5e892829669f
+status: experimental
+description: |
+    Port of Wazuh rule 100034 (FIM "file added", Wazuh 554). Matches file names that
+    ransomware families commonly use for notes. Names are easy to change, so treat
+    this as a weak signal and pair it with the burst correlations (100035-100037).
+references:
+    - https://github.com/EmpowerU-LLC/eu-wazuh-detections/blob/main/rules/eu_behavioral_rules.xml
+    - https://github.com/EmpowerU-LLC/eu-wazuh-detections/blob/main/docs/BEHAVIORAL-DETECTION.md
+    - https://attack.mitre.org/techniques/T1486/
+author: EmpowerU LLC
+date: 2026-11-30
+tags:
+    - attack.impact
+    - attack.t1486
+logsource:
+    category: file_event
+    product: linux
+detection:
+    selection:
+        TargetFilename|re: '(?i)/[^/]*(readme[-_ ]?(to|for)?[-_ ]?decrypt|how[-_ ]?to[-_ ]?(decrypt|recover|restore)|decrypt[-_ ]?(instructions|files)|restore[-_ ]?(my|your)?[-_ ]?files|recovery[-_ ]?instructions|_readme|ransom)[^/]*\.(txt|html?|hta|rtf)$'
+    condition: selection
+falsepositives:
+    - Legitimate files with these words in the name (for example security training material)
+level: high

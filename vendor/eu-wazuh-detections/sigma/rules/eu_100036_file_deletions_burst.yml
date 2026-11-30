@@ -1,0 +1,28 @@
+title: EmpowerU 100036 - Burst of File Deletions on One Host
+id: 5b246ddd-bb36-44c0-8817-d4372e6a9c33
+name: eu_100036_file_deletions_burst
+status: experimental
+description: |
+    Port of Wazuh rule 100036: 50 or more file deletions on one host in 60 seconds.
+    Encrypt-to-new-file and rename show up as deletions plus creations. The threshold is a starting point; set it from your own baseline.
+references:
+    - https://github.com/EmpowerU-LLC/eu-wazuh-detections/blob/main/rules/eu_behavioral_rules.xml
+    - https://github.com/EmpowerU-LLC/eu-wazuh-detections/blob/main/docs/BEHAVIORAL-DETECTION.md
+    - https://attack.mitre.org/techniques/T1486/
+author: EmpowerU LLC
+date: 2026-11-30
+tags:
+    - attack.impact
+    - attack.t1486
+correlation:
+    type: event_count
+    rules:
+        - eu_base_file_deleted
+    group-by:
+        - host
+    timespan: 60s
+    condition:
+        gte: 50
+falsepositives:
+    - Backups, package upgrades, builds, and bulk file syncs
+level: high

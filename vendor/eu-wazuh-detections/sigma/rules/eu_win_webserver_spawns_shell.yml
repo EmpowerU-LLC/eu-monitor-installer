@@ -1,0 +1,40 @@
+title: EmpowerU Windows - Web Server Process Spawns a Shell
+id: ec072014-b5a5-4020-b8ad-49b2240ce3f2
+status: experimental
+description: |
+    Sigma-only rule (see eu_win_office_spawns_shell.yml for why there is no Wazuh
+    twin). IIS worker, Apache, nginx, Tomcat, or PHP-CGI started cmd or PowerShell,
+    which is common with web shells.
+references:
+    - https://github.com/EmpowerU-LLC/eu-wazuh-detections/blob/main/rules/eu_behavioral_rules.xml
+    - https://github.com/EmpowerU-LLC/eu-wazuh-detections/blob/main/docs/BEHAVIORAL-DETECTION.md
+    - https://attack.mitre.org/techniques/T1505/003/
+author: EmpowerU LLC
+date: 2026-11-30
+tags:
+    - attack.persistence
+    - attack.t1505.003
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection_parent:
+        ParentImage|endswith:
+            - '\w3wp.exe'
+            - '\httpd.exe'
+            - '\nginx.exe'
+            - '\php-cgi.exe'
+            - '\tomcat.exe'
+            - '\tomcat9.exe'
+            - '\tomcat10.exe'
+    selection_child:
+        Image|endswith:
+            - '\cmd.exe'
+            - '\powershell.exe'
+            - '\pwsh.exe'
+            - '\wscript.exe'
+            - '\cscript.exe'
+    condition: all of selection_*
+falsepositives:
+    - Web applications that legitimately run command-line tools (document and exclude them)
+level: high

@@ -452,9 +452,15 @@ class Regressions(unittest.TestCase):
         canary = self.root / "canary"
         env.write_text("EU_SCOPE_CIDR=10.0.0.0/24,2001:db8::/64\nEU_ORG=$(touch " + str(canary) + ")\nEU_ENV=`id`\n")
         env.chmod(0o600)
-        result = self.helper('load_env "' + str(env) + '"; printf "%s|%s" "$EU_SCOPE_CIDR" "${EU_ORG:-unset}"')
-        self.assertEqual(result.stdout, "10.0.0.0/24,2001:db8::/64|unset")
+        # A rejected line fails the whole load closed: nothing is assigned.
+        result = self.helper('load_env "' + str(env) + '"; printf "%s|%s|%s" "$?" "${EU_SCOPE_CIDR:-unset}" "${EU_ORG:-unset}"')
+        self.assertEqual(result.stdout, "1|unset|unset")
+        self.assertIn("line 2 rejected", result.stderr)
+        self.assertNotIn("touch", result.stderr)
         self.assertFalse(canary.exists())
+        env.write_text("EU_SCOPE_CIDR=10.0.0.0/24,2001:db8::/64\n")
+        result = self.helper('load_env "' + str(env) + '"; printf "%s" "$EU_SCOPE_CIDR"')
+        self.assertEqual(result.stdout, "10.0.0.0/24,2001:db8::/64")
 
     def test_iso_date_is_portable_utc(self):
         self.assertRegex(self.helper("iso_date").stdout, r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")

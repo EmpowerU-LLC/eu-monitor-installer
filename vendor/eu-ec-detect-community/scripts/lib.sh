@@ -10,35 +10,100 @@ iso_date() {
   date -u +%Y-%m-%dT%H:%M:%SZ
 }
 
-# Parse .env as data (never `source` it): only KEY=value lines with a safe
-# value charset are accepted, and nothing is exported to child processes.
+# ---------- .env parsing (one strict parser for every loader) ----------
+# .env is parsed as data, never sourced or eval'd. Grammar, one entry per line:
+#   blank line | full-line comment (# ...) | KEY=VALUE [# trailing comment]
+# KEY must match ^[A-Z_][A-Z0-9_]*$ with no spaces around '='. VALUE is either
+# unquoted (no internal whitespace; a trailing comment needs whitespace before '#'),
+# or wrapped in one pair of matching "..." or '...' quotes (taken literally, no
+# escapes or expansion). A line is REJECTED (load fails closed) if it contains
+# $( ` ${ ; | & < > or any control character other than tab and a trailing CR,
+# or is otherwise malformed. Rejections name the line number and key, never the value.
+
+# eu_env_parse_line LINE: sets _EU_ENV_KEY and _EU_ENV_VAL. Returns 0 for an
+# entry, 1 for a blank/comment line, 2 for a rejected line (_EU_ENV_ERR says why).
+eu_env_parse_line() {
+  local line=$1 rest q after
+  _EU_ENV_KEY="" _EU_ENV_VAL="" _EU_ENV_ERR=""
+  line=${line%$'\r'}
+  if [[ "${line//$'\t'/ }" =~ [[:cntrl:]] ]]; then
+    _EU_ENV_ERR="control character"; return 2
+  fi
+  line="${line#"${line%%[![:space:]]*}"}"
+  [[ -z "$line" || "$line" == \#* ]] && return 1
+  # shellcheck disable=SC2016  # literal patterns, not expansions
+  case "$line" in
+    *'$('* | *'`'* | *'${'* | *';'* | *'|'* | *'&'* | *'<'* | *'>'*)
+      _EU_ENV_ERR="shell metacharacter (\$( \` \${ ; | & < >)"; return 2 ;;
+  esac
+  if [[ ! "$line" =~ ^([A-Z_][A-Z0-9_]*)=(.*)$ ]]; then
+    _EU_ENV_ERR="not KEY=VALUE (KEY must match ^[A-Z_][A-Z0-9_]*\$, no spaces around =)"; return 2
+  fi
+  _EU_ENV_KEY=${BASH_REMATCH[1]}
+  rest=${BASH_REMATCH[2]}
+  q=${rest:0:1}
+  if [[ "$q" == '"' || "$q" == "'" ]]; then
+    rest=${rest:1}
+    [[ "$rest" == *"$q"* ]] || { _EU_ENV_ERR="unterminated quote"; return 2; }
+    _EU_ENV_VAL=${rest%%"$q"*}
+    after=${rest#*"$q"}
+    after="${after#"${after%%[![:space:]]*}"}"
+    [[ -z "$after" || "$after" == \#* ]] || { _EU_ENV_ERR="text after closing quote"; return 2; }
+  else
+    # Trailing comment: whitespace then '#'. A '#' with no space before it is literal.
+    if [[ "$rest" =~ ^([^[:space:]]*)[[:space:]]+#.*$ ]]; then
+      rest=${BASH_REMATCH[1]}
+    fi
+    rest="${rest%"${rest##*[![:space:]]}"}"
+    [[ "$rest" != *[[:space:]]* ]] || { _EU_ENV_ERR="unquoted value contains whitespace"; return 2; }
+    [[ "$rest" != *[\"\']* ]] || { _EU_ENV_ERR="stray quote in unquoted value"; return 2; }
+    _EU_ENV_VAL=$rest
+  fi
+  return 0
+}
+
+# Parse .env as data (never `source` it) with eu_env_parse_line. Only EU_* and
+# ROLE keys are assigned (other well-formed keys are skipped with a notice), values
+# must use the safe charset A-Za-z0-9._/:@+,- (max 256), and nothing is exported.
+# Any rejected line or value fails the whole load (return 1), assigning nothing.
 # Residual risk: if an attacker controls the account, they can still read .env.
 load_env() {
-  local file=$1 key val
+  local file=$1 line n=0 bad=0 rc
+  local -a keys=() vals=()
+  eu_safe_path "$file" >/dev/null || { echo "[env] ERROR: unsafe env file path" >&2; return 1; }
   if [[ "$file" == .env.example || "$file" == */.env.example ]]; then
-    [[ -f "$file" && ! -L "$file" && -O "$file" ]] || return 1
+    env_example_ok "$file" || { echo "[env] ERROR: $file must be an owned regular file that is not group- or world-writable" >&2; return 1; }
   else
     env_file_ok "$file" || { echo "[env] ERROR: $file must be an owned regular file with mode 600 or 400" >&2; return 1; }
   fi
-  while IFS='=' read -r key val || [[ -n "$key" ]]; do
-    # Trim leading/trailing whitespace on key
-    key="${key#"${key%%[![:space:]]*}"}"
-    key="${key%"${key##*[![:space:]]}"}"
-    [[ -z "$key" || "$key" == \#* || ${#key} -gt 64 || ! "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && continue
-    # Strip trailing inline comments and all whitespace from value; reject dangerous chars
-    val="${val%%#*}"
-    val="${val//[[:space:]]/}"
-    # Reject shell metacharacters that could be dangerous if ever evaluated
-    if [[ "$val" =~ [\$\`\;\|\&\<\>\(\)\{\}\[\]\\] ]]; then
-      echo "[env] ignoring line with shell metacharacters for key '${key//[^A-Za-z0-9_]/?}' in $file" >&2
+  # read -d '' succeeds only if a NUL delimiter exists (pure bash, no tr/cmp).
+  if IFS= read -r -d '' _ < "$file"; then
+    echo "[env] ERROR: $file contains NUL bytes; refusing to load" >&2
+    return 1
+  fi
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    n=$((n + 1))
+    eu_env_parse_line "$line" && rc=0 || rc=$?
+    case $rc in
+      1) continue ;;
+      2) echo "[env] ERROR: $file line $n rejected: $_EU_ENV_ERR" >&2; bad=1; continue ;;
+    esac
+    if [[ ! "$_EU_ENV_KEY" =~ ^(EU_[A-Z0-9_]+|ROLE)$ || ${#_EU_ENV_KEY} -gt 64 ]]; then
+      echo "[env] NOTICE: $file line $n: key '$_EU_ENV_KEY' is not EU_* or ROLE; skipped" >&2
       continue
     fi
-    if [[ "$key" =~ ^(EU_[A-Z0-9_]+|ROLE)$ && "$val" =~ ^[A-Za-z0-9._/:@+,-]*$ && ${#val} -le 256 ]]; then
-      printf -v "$key" '%s' "$val"
-    else
-      echo "[env] ignoring malformed or oversized line for key '${key//[^A-Za-z0-9_]/?}' in $file" >&2
+    if [[ ! "$_EU_ENV_VAL" =~ ^[A-Za-z0-9._/:@+,-]*$ || ${#_EU_ENV_VAL} -gt 256 ]]; then
+      echo "[env] ERROR: $file line $n rejected: value for '$_EU_ENV_KEY' is outside A-Za-z0-9._/:@+,- or longer than 256" >&2
+      bad=1; continue
     fi
+    keys+=("$_EU_ENV_KEY"); vals+=("$_EU_ENV_VAL")
   done < "$file"
+  if (( bad )); then
+    echo "[env] ERROR: $file has rejected lines; nothing was loaded (fail closed)" >&2
+    return 1
+  fi
+  for n in "${!keys[@]}"; do printf -v "${keys[n]}" '%s' "${vals[n]}"; done
+  return 0
 }
 
 # Redaction requires GNU sed (case-insensitive I flag and word boundaries).
@@ -133,11 +198,40 @@ file_mode() {
 }
 
 # Every loader validates the same permissions, not only preflight.
+# .env: owned by the current user, regular file (not a symlink), mode 600 or 400.
 env_file_ok() {
   local perms
   [[ -f "$1" && ! -L "$1" && -O "$1" ]] || return 1
   perms=$(file_mode "$1") || return 1
   [[ "$perms" == 600 || "$perms" == 400 ]]
+}
+
+# .env.example (committed defaults): owned regular file, not group- or world-writable.
+env_example_ok() {
+  local perms
+  [[ -f "$1" && ! -L "$1" && -O "$1" ]] || return 1
+  perms=$(file_mode "$1") || return 1
+  [[ "$perms" =~ ^[0-7]{3,4}$ ]] || return 1
+  (( (8#$perms & 8#022) == 0 ))
+}
+
+# eu_safe_path PATH [ROOT]: reject empty values, control characters and any ".."
+# component. With ROOT, the lexical absolute path must also be ROOT or inside it.
+# Prints the absolute path (relative paths resolve against ROOT or $PWD).
+eu_safe_path() {
+  local p=$1 root=${2:-} abs
+  [[ -n "$p" ]] || { echo "[path] ERROR: empty path" >&2; return 1; }
+  [[ ! "$p" =~ [[:cntrl:]] ]] || { echo "[path] ERROR: path contains control characters" >&2; return 1; }
+  [[ "/$p/" != */../* ]] || { echo "[path] ERROR: path must not contain '..'" >&2; return 1; }
+  if [[ "$p" == /* ]]; then abs=$p; else abs="${root:-$PWD}/$p"; fi
+  if [[ -n "$root" ]]; then
+    root=${root%/}
+    case "$abs" in
+      "$root" | "$root"/*) ;;
+      *) echo "[path] ERROR: path must be inside the expected root" >&2; return 1 ;;
+    esac
+  fi
+  printf '%s' "$abs"
 }
 
 # Validate existing paths before mkdir/chmod; refuse symlinks (including dangling).
@@ -388,11 +482,6 @@ eu_rules() {
     }'
 }
 
-# _eu_is_default_dest DEST: 0 if DEST is a default route (including 0.0.0.0/0, ::/0).
-_eu_is_default_dest() {
-  [[ "$1" == default || "$1" == 0.0.0.0/0 || "$1" == ::/0 ]]
-}
-
 # eu_isolation_check LAB_CIDRS [PROTECTED_CIDRS]: fail-closed lab isolation test.
 # Prints one "[isolation] FAIL: ..." line per problem (interface names only; no
 # addresses, since stdout often ends up in cron mail or CI logs) and returns 1 if any.
@@ -424,7 +513,7 @@ eu_isolation_check() {
     if [[ "$dev" =~ $EU_VPN_IF_RE ]]; then
       echo "[isolation] FAIL: route via VPN/overlay interface $dev"; fails=$((fails + 1)); continue
     fi
-    if _eu_is_default_dest "$dest"; then
+    if [[ "$dest" == default ]]; then
       if [[ "$via" == - ]] || ! cidr_list_contains "$lab" "$via"; then
         echo "[isolation] FAIL: default route on $dev (table ${tbl:-main}) does not use a lab gateway"; fails=$((fails + 1))
       fi
@@ -549,9 +638,8 @@ eu_scope_check() {
   echo "[$who] WARN: $msg. Confirm this host is in authorized scope (set EU_FAIL_CLOSED=1 to enforce)."
 }
 
-# ---------- Standard preflight wrappers (stable names for a later shared lib) ----------
-# Night Agents Engineer will build on these names. Parsing .env as data only;
-# never `set -a; . .env` or otherwise source it.
+# ---------- Standard preflight wrappers ----------
+# .env is parsed as data only; never `set -a; . .env` or otherwise source it.
 
 # eu_load_env [FILE]: load .env as data via load_env. Resolves FILE relative to
 # the repository root (ROOT if set, otherwise the parent of this library).
@@ -699,31 +787,7 @@ eu_require_roe() {
   exit 1
 }
 
-# eu_check_routes WHO [policy]: route/isolation check (CIDR math, no Python).
-# Default (strict): same fail-closed gate as eu_isolation_gate (exit 4),
-# with EU_ENV=prod / EU_ALLOW_UNISOLATED=1 overrides logged to
-# reports/isolation-override.log. EU_FAIL_CLOSED is a legacy no-op here:
-# it does not relax a strict check, and an explicit "advisory" policy is
-# only for non-apply callers. Apply uses the default fail-closed path.
-# Route checks use bash CIDR math (cidr_overlap/cidr_contains): 0.0.0.0/0 and
-# ::/0 count as default, `ip route show table all` and `ip rule show` are
-# parsed, and a lab-owned prefix is not flagged as a protected collision.
+# eu_check_routes WHO: fail-closed route/isolation gate (see eu_isolation_gate).
 eu_check_routes() {
-  local who=${1:-routes} policy=${2:-strict} lab
-  lab=$(eu_lab_cidrs)
-  if [[ "$policy" == advisory && "${EU_FAIL_CLOSED:-}" != 1 ]]; then
-    if [[ -z "${lab//[, ]/}" ]]; then
-      echo "[$who] INFO: EU_LAB_CIDRS unset; skipping lab isolation. Set EU_FAIL_CLOSED=1 and EU_LAB_CIDRS or EU_PROTECTED_CIDRS to enforce route checks."
-      return 0
-    fi
-    local out
-    if out=$(eu_isolation_check "$lab" "${EU_PROTECTED_CIDRS:-}"); then
-      echo "[$who] INFO: route/isolation check passed."
-      return 0
-    fi
-    printf '%s\n' "$out"
-    echo "[$who] WARN: route/isolation check failed. Set EU_FAIL_CLOSED=1 to enforce."
-    return 0
-  fi
-  eu_isolation_gate "$who"
+  eu_isolation_gate "${1:-routes}"
 }

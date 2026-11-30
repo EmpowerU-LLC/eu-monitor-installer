@@ -11,7 +11,7 @@ This is a community edition. There is no published SLA for response times. Descr
 ## Design principles
 
 - Fail closed on ROE, permissions, ownership, and symlinks.
-- Never source `.env` (parse as data only; strict key charset + length limits + reject shell metacharacters).
+- Never source `.env` (parse as data only with the one strict parser, `eu_env_parse_line`: KEY must match `^[A-Z_][A-Z0-9_]*$`, quotes and trailing comments are handled the same way everywhere, and any line containing `$(`, backticks, `${`, `;`, `|`, `&`, `<`, `>` or control characters is rejected, which fails the whole load closed). `.env` must be an owned regular file with mode 600/400; `.env.example` must be owned and not group- or world-writable.
 - Redact secrets, keys, emails, IPs, tokens (including Azure AccountKey, AWS secret-like and STS keys, Slack tokens, Discord, Cloudflare, and `client_secret` patterns) before writing reports.
 - Atomic writes + checksums for baselines where practical.
 - Explicit `CONFIRM=yes` + ROE `AUTHORIZED` required for any mutation.

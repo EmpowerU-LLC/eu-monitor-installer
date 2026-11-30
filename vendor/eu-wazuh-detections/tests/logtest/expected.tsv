@@ -18,3 +18,24 @@
 session-100010-100011-pam.log	5503,100010,100011	-
 session-100016-100017-invalid-user.log	5710,100016,100017	-
 session-100016-100017-failed-password.log	5760,100016,100017	-
+# Behavioral rules (rules/eu_behavioral_rules.xml). Negative samples end in
+# -neg-... and list the behavioral IDs that must stay silent.
+100030-websrv-shell.log	100030	-
+100030-neg-websrv-php.log	80700	100030
+100031-perl-devshm.log	100031	100032
+100031-python-tmp.log	100031	-
+100031-bash-x-vartmp.log	100031	-
+100031-neg-python-usr.log	-	100031,100032,100033
+100032-exec-from-tmp.log	100032	-
+100033-curl-pipe-sh-hex.log	100033	-
+100033-wget-pipe-sudo-bash-hex.log	100033	-
+100033-base64-pipe-sh-hex.log	100033	-
+100033-neg-curl-to-file-hex.log	-	100033
+100040-scorer-other-kind.json	100040	100041,100042,100043,100044,100045,100046
+100040-neg-other-json.json	-	100040,100041,100042,100043,100044,100045,100046
+100041-scorer-beacon.json	100041	-
+100042-scorer-rare-destination.json	100042	-
+100043-scorer-large-transfer.json	100043	-
+100044-scorer-suspicious-lineage.json	100044	-
+100045-scorer-file-burst.json	100045	-
+100046-scorer-new-listener.json	100046	-

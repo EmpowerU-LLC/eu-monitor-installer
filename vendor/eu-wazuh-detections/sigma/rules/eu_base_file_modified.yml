@@ -1,0 +1,25 @@
+title: EmpowerU Base - File Modifications (any path)
+id: a2240be2-4a54-41e2-883d-62d4fb1478b5
+name: eu_base_file_modified
+status: experimental
+description: |
+    Base event for correlation rule 100035. Any file modification event on Linux.
+    Scope it to the directories you monitor (for example /home, /srv, shares).
+references:
+    - https://github.com/EmpowerU-LLC/eu-wazuh-detections/blob/main/rules/eu_behavioral_rules.xml
+    - https://github.com/EmpowerU-LLC/eu-wazuh-detections/blob/main/docs/BEHAVIORAL-DETECTION.md
+author: EmpowerU LLC
+date: 2026-11-30
+tags:
+    - attack.impact
+    - attack.t1486
+logsource:
+    category: file_change
+    product: linux
+detection:
+    selection:
+        TargetFilename|startswith: '/'
+    condition: selection
+falsepositives:
+    - Normal file activity (this rule only feeds the correlation)
+level: informational
