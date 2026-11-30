@@ -35,6 +35,16 @@ esac
 """
 
 
+
+def _set_fixture_mode(path, mode):
+    """Deliberately loosen a test fixture inside the per-test TemporaryDirectory.
+
+    Several tests need a group- or world-writable directory to prove that
+    install.sh refuses it. The path is always under self.tmp, never a real
+    install location.
+    """
+    os.chmod(path, mode)
+
 class Installer(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="eu-install-")
@@ -301,7 +311,7 @@ class Installer(unittest.TestCase):
         self.prefix.mkdir()
         for mode in (0o775, 0o757):
             with self.subTest(mode=oct(mode)):
-                os.chmod(self.prefix, mode)
+                _set_fixture_mode(self.prefix, mode)
                 result = self.run_install(confirm=True)
                 self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
                 self.assertIn("not group- or world-writable", result.stderr)
@@ -311,12 +321,12 @@ class Installer(unittest.TestCase):
         self.roe.write_text(AUTHORIZED_ROE)
         rules = Path(self.tmp.name) / "rules"
         rules.mkdir()
-        os.chmod(rules, 0o777)
+        _set_fixture_mode(rules, 0o777)
         result = self.run_install("--with-wazuh-rules", "--wazuh-rules-dir", str(rules), confirm=True)
         self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
         self.assertIn("must not be world-writable", result.stderr)
         self.assertFalse((rules / "eu_ec_detect_rules.xml").exists())
-        os.chmod(rules, 0o770)  # Wazuh's own wazuh:wazuh 770 layout stays accepted
+        _set_fixture_mode(rules, 0o770)  # Wazuh's own wazuh:wazuh 770 layout stays accepted
         result = self.run_install("--with-wazuh-rules", "--wazuh-rules-dir", str(rules), confirm=True)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
 
