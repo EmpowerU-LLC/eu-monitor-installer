@@ -21,11 +21,19 @@ From this repository's root:
 # Optional: include Wazuh rules in the plan
 ./install.sh --with-wazuh-rules
 
-# Apply, only with an authorized ROE, onto a prefix you choose
-CONFIRM=yes ./install.sh --prefix /opt/eu-ec-detect --roe /path/to/authorized-roe.md
+# Apply, only with an authorized ROE, on the host you name, onto a prefix you choose
+hostname -s    # the name to put in EU_OPS_HOST
+sudo env EU_OPS_HOST=<that name> EU_ENV=prod CONFIRM=yes ./install.sh --prefix /opt/eu-ec-detect --roe /path/to/authorized-roe.md
 ```
 
 `CONFIRM=yes` without a completed ROE (`Status: AUTHORIZED` and every `(fill)` field set) is refused. The default vendored `scope/roe.md` is a DRAFT template, so a casual apply will not go through.
+
+Two more gates run on `CONFIRM=yes`, after the ROE and before anything is written (dry runs only report them):
+
+- **Operator hostname gate (required).** `EU_OPS_HOST` must exactly equal this host's `hostname -s` (case-sensitive; `EU_OPS_HOSTS=a,b` allows a list). Unset, invalid or mismatched values exit 4. Type the name of the host you intend to install on rather than `$(hostname -s)`, so a command pasted on the wrong host stops.
+- **Route check.** The toolkit's own route/isolation gate (`eu_check_routes` in the vendored `scripts/lib.sh`): addresses, every routing table and policy rules are checked with CIDR math against `EU_LAB_CIDRS` / `EU_PROTECTED_CIDRS`. A failure or an unverifiable host exits 4. On an owned production host set `EU_ENV=prod`; to continue anyway set `EU_ALLOW_UNISOLATED=1`. Both overrides are printed and logged.
+
+Settings are read from the environment. `sudo` drops it, so pass them with `sudo env ...` as above. Gate decisions are appended to `reports/eu-audit.jsonl` and `reports/isolation-override.log` in this checkout (or in `EU_INSTALL_AUDIT_DIR`). An existing `--prefix` must be owned by you or root and not group- or world-writable, and an existing Wazuh rules directory must not be world-writable.
 
 Ansible equivalent:
 
@@ -34,11 +42,13 @@ cd ansible
 # Dry-run
 ansible-playbook site.yml --check
 
-# Apply
+# Apply (eu_monitor_ops_host must be set per host in the inventory)
 ansible-playbook site.yml -e eu_monitor_confirm=yes -e eu_monitor_roe_path=/path/to/authorized-roe.md
 ```
 
 Copy `ansible/inventory/hosts.example.yml` to `ansible/inventory/hosts.yml` and replace the `10.0.0.10` placeholder with a host **you own**. The example inventory is not a real target list.
+
+For a real apply, set `eu_monitor_ops_host` for each host in the inventory to that host's exact `hostname -s` (the Ansible form of `EU_OPS_HOST`). The role reads the target's hostname and refuses to change anything if the value is empty, invalid or different; `--check` only reports what the gate would decide. The role does not run the route check; the installed toolkit's `20_apply.sh` runs it on the host before any of its own changes. Wazuh rules and decoders are installed 0640 with group `eu_monitor_wazuh_group` (default `wazuh`) so the manager can read them.
 
 ## What gets installed
 

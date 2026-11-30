@@ -16,6 +16,8 @@ all:
           # Replace with your operator host.
           ansible_host: 10.0.0.10
           ansible_user: operator
+          # Required for a real apply: this host's exact `hostname -s` (case-sensitive).
+          eu_monitor_ops_host: ops-01
       vars:
         eu_monitor_prefix: /opt/eu-ec-detect
         eu_monitor_with_wazuh_rules: false
